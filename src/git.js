@@ -1,0 +1,107 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { environment, execute } from './process.js'
+
+export function git(cwd, ...args) {
+  return execFileSync('git', args, {
+    cwd, env: {...environment(), GIT_TERMINAL_PROMPT:'0'}, encoding:'utf8',
+    stdio:['ignore','pipe','pipe'], maxBuffer: 32 * 1024 * 1024,
+  }).trimEnd()
+}
+
+export function initialize(run, queue, base, save) {
+  const {repo} = run
+  const ref = 'refs/heads/' + queue.branch
+  if (!queue.initial) {
+    git(repo, 'check-ref-format', 'refs/heads/' + base)
+    queue.initial = git(repo, 'rev-parse', '--verify', 'refs/heads/' + base + '^{commit}')
+    save()
+  }
+  if (!queue.tip) {
+    if (!git(repo, 'branch', '--list', queue.branch)) {
+      git(repo, 'branch', queue.branch, queue.initial)
+    }
+    queue.tip = queue.initial
+    save()
+  }
+  const actual = git(repo, 'rev-parse', ref)
+  if (actual !== queue.tip && !queue.tasks.some(t => t.intent?.commit === actual)) {
+    throw Error('Queue branch changed externally')
+  }
+  if (git(repo, 'worktree', 'list', '--porcelain').split('\n').includes('branch ' + ref)) {
+    throw Error('Queue branch is checked out elsewhere')
+  }
+}
+
+export function workspace(root, run, queue, task, save) {
+  if (task.work && !existsSync(join(task.work, '.git'))) throw Error('Missing saved worktree')
+  if (task.work && git(task.work, 'rev-parse', 'HEAD') !== task.base) throw Error('Unexpected worktree HEAD')
+  if (task.work && task.base === queue.tip) return
+  const work = join(root, 'work', randomUUID())
+  git(run.repo, 'worktree', 'add', '--detach', work, queue.tip)
+  if (task.work) {
+    const tree = snapshot(task.work, task.base)
+    const patch = execFileSync('git', ['diff','--binary', task.base, tree], {
+      cwd:task.work, env:environment(), maxBuffer:32 * 1024 * 1024,
+    })
+    if (patch.length) {
+      try {
+        execFileSync('git', ['apply','--index','--3way'], {cwd:work, input:patch, env:environment(), stdio:'pipe'})
+      } catch {
+        task.conflict = work
+        save()
+        throw Error('Conflicting changes. Original preserved at ' + task.work + '. Inspect ' + work)
+      }
+    }
+    ;(task.previous ??= []).push(task.work)
+  }
+  Object.assign(task, {work, base:queue.tip, session:null, setup:false, plan:null})
+  save()
+}
+
+export function snapshot(work, base) {
+  if (git(work, 'rev-parse', 'HEAD') !== base) throw Error('Unexpected HEAD')
+  git(work, 'add', '-A')
+  const files = git(work, 'diff', '--cached', '--name-only', '-z', base).split('\0')
+  if (files.some(file => /(^|\/)(\.env($|\.)|id_rsa$|id_ed25519$|[^/]+\.(pem|key)$)/i.test(file))) {
+    throw Error('Sensitive filename in changes')
+  }
+  git(work, 'diff', '--cached', '--check', base)
+  return git(work, 'write-tree')
+}
+
+export function publish(run, queue, task, tree, save) {
+  if (!task.intent) {
+    if (queue.tip !== task.base || snapshot(task.work, task.base) !== tree) throw Error('Files changed after review')
+    const commit = git(task.work, 'commit-tree', tree, '-p', task.base, '-m', task.id + ': ' + task.prompt.split('\n')[0].slice(0,100))
+    task.intent = {commit, tree}
+    save()
+  }
+  const {commit} = task.intent
+  const ref = 'refs/heads/' + queue.branch
+  if (git(run.repo, 'rev-parse', ref) !== commit) {
+    git(run.repo, 'update-ref', ref, commit, task.base)
+  }
+  queue.tip = task.commit = commit
+  delete task.intent
+  task.state = 'completed'
+  save()
+}
+
+export async function sync(run, queue, save) {
+  if (!run.push || queue.tip === queue.initial || queue.pushed === queue.tip) return
+  const target = 'refs/heads/' + queue.branch
+  try {
+    const result = await execute(run.repo, ['git','push','origin',queue.tip + ':' + target], {
+      env:{GIT_TERMINAL_PROMPT:'0'}, idle:60000,
+    })
+    if (result.code !== 0) throw Error()
+    queue.pushed = queue.tip
+    delete queue.pushError
+  } catch {
+    queue.pushError = 'Push pending. Check origin and credentials, then resume.'
+  }
+  save()
+}
