@@ -6,7 +6,7 @@ Run development tasks in dependency order with OpenCode. Save several queues, se
 
 ## Start
 
-Install Node.js 24, Git with a configured commit identity and the native OpenCode CLI. Configure your provider in OpenCode first. Verify that your model appears in `opencode models`. Use a native executable on PATH or set `AGENT_QUEUE_OPENCODE` to its absolute path. Shell wrappers such as .cmd are not executed directly.
+Install Node.js 24, Git with a configured commit identity and the native OpenCode CLI. Configure your provider in OpenCode first. Verify that your model appears in `opencode models`. Use an executable on PATH or set `AGENT_QUEUE_OPENCODE` to its absolute path. On Windows, an explicit OpenCode .cmd or .bat launcher is supported if its path and arguments contain no spaces or shell-special characters. Use a native executable for paths with spaces.
 
 From the Agent Queue checkout on Windows or Linux, install the optional desktop shell and start it.
 
@@ -18,8 +18,8 @@ npm start
 The desktop interface is currently in Russian. The CLI has no package dependencies.
 
 1. Choose a repository and an existing **local** base branch. Update that branch yourself before starting if needed.
-2. Enter the full provider/model ID and verification commands. Each task gets a fresh worktree. Add a setup command if dependencies must be installed. Commands use one argument per whitespace-separated word. For spaces or quoting use a JSON array on a line, e.g. `["node","--test","test/example file.js"]`. No shell expansion.
-3. Name a queue and add tasks with unique names. In the dependency field enter earlier task names separated by commas. Use **Сохранить** to save the draft. Only checked queues start.
+2. Enter the full provider/model ID and verification commands. If OpenCode uses a custom configuration, enter its absolute executable path, configuration file path and optional data directory in the project settings. On Windows, the same .cmd launcher used by the old queue can be selected if its path is shell-safe. A blank configuration path uses the inherited OPENCODE_CONFIG or the default OpenCode configuration. Each task gets a fresh worktree. Add a setup command if dependencies must be installed. Commands use one argument per whitespace-separated word. For spaces or quoting use a JSON array on a line, e.g. `["node","--test","test/example file.js"]`. No shell expansion.
+3. Name a queue and add tasks with unique names. In the dependency field enter earlier task names separated by commas. Use **Импорт .md** inside a queue to select multiple task files at once. Each Markdown filename becomes the task ID, without the extension. An optional first line such as `depends: task-a, task-b` imports the dependency list, and the rest becomes the prompt. Tasks are imported in filename order. Existing tasks are retained, and duplicate IDs are rejected. For previously completed dependencies, remove the corresponding links only after confirming they are included in the chosen base branch. Use **Сохранить** to save the draft. Only checked queues start.
 4. Select **Начинать каждую очередь от результата предыдущей** to chain queues. Otherwise each starts from the selected branch. Push is off by default. When enabled the runner pushes each verified commit only to its own new `queue/*` branch on origin. No automatic PR, merge or release.
 5. Click **Запустить выбранные**. During a run you can edit the next draft. The current run keeps a separate snapshot.
 
@@ -63,6 +63,6 @@ Use **Отложить текущую** to defer a task and continue independent
 
 When the branch has advanced, retry copies pending changes to a new worktree using a three-way patch. On conflict, inspect both paths in the report. Resolve the edits in the original worktree and retry. Never move or delete an active worktree. Worktrees are retained for inspection and can occupy substantial disk space. Clean up completed copies with Git worktree commands only after checking the queue branch.
 
-Drafts, task text, summaries, run state and reports are private local files in `.agent-queue` under your home directory. Protect that directory. The runner does not migrate previous orchestrator sessions.
+Drafts, task text, summaries, run state and reports are private local files in `.agent-queue` under your home directory. Protect that directory. The runner imports Markdown task definitions only. It does not migrate previous orchestrator sessions, reports or completed states.
 
 Only one runner can own a local state directory. Stop older versions before upgrading. Windows uses a named pipe and Linux uses an abstract Unix socket. Neither needs a TCP port or a stale file cleanup step. Use a local home directory in a single OS session, not a shared directory across hosts or containers.

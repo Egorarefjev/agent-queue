@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { homedir } from 'node:os'
 import { executeRun } from '../src/runner.js'
 import { read, save, prepare } from '../src/store.js'
+import { readMarkdownTasks } from '../src/markdown.js'
 
 const root = join(homedir(), '.agent-queue')
 const draft = join(root,'draft.json')
@@ -46,6 +47,12 @@ export const ready = app.whenReady().then(async () => {
   ipcMain.handle('queue',async (event, action, data) => {
     if (event.senderFrame !== window.webContents.mainFrame) throw Error('Unexpected frame')
     if (action === 'pick') return (await dialog.showOpenDialog({properties:['openDirectory']})).filePaths[0]
+    if (action === 'import-markdown') {
+      const result = await dialog.showOpenDialog(window,{
+        properties:['openFile','multiSelections'], filters:[{name:'Markdown',extensions:['md']}],
+      })
+      return result.canceled ? [] : readMarkdownTasks(result.filePaths)
+    }
     if (action === 'load') return fs.existsSync(draft) ? read(draft) : null
     if (action === 'save') return save(draft,data)
     if (action === 'history') return fs.readdirSync(root).filter(x=>/^[a-f0-9-]{36}\.json$/.test(x))

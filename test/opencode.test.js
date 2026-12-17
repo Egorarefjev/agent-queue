@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { opencode } from '../src/opencode.js'
+import { opencode, opencodeInvocation } from '../src/opencode.js'
 
 test('OpenCode JSON stream uses stdin and resumes only the developer', async () => {
   const task = {work:process.cwd(),calls:[]}
@@ -23,4 +23,46 @@ test('OpenCode JSON stream uses stdin and resumes only the developer', async () 
   assert.equal(task.session,'developer')
   assert.equal(task.calls[0].tokens.cacheRead,2)
   assert.equal(task.calls[0].tools['tool:read'],1)
+})
+
+test('passes explicit provider config and data directory only to OpenCode', async () => {
+  const task = {work:process.cwd(),calls:[]}
+  const run = {queues:[{tasks:[task]}],model:'mock',opencodeConfig:'/custom/opencode.json',opencodeData:'/custom/data'}
+  const script = `
+    const {OPENCODE_CONFIG, XDG_DATA_HOME, OPENCODE_CONFIG_CONTENT} = process.env
+    console.log(JSON.stringify({type:'text',sessionID:'developer',part:{text:JSON.stringify({
+      OPENCODE_CONFIG,XDG_DATA_HOME,permission:JSON.parse(OPENCODE_CONFIG_CONTENT).permission
+    })}}))
+  `
+  const result = JSON.parse(await opencode({task,run,role:'build',prompt:'hello',save(){}},[process.execPath,'-e',script,'--']))
+  assert.equal(result.OPENCODE_CONFIG,run.opencodeConfig)
+  assert.equal(result.XDG_DATA_HOME,run.opencodeData)
+  assert.equal(result.permission.bash,'deny')
+})
+
+test('uses the old Windows .cmd launcher with safe fixed arguments',()=>{
+  const launcher = 'G:/AI/OpenCode/opencode.cmd'
+  const args = [launcher,'run','--model','polystrata/qwen4-35b-a3b-ud-q6_k_xl']
+  assert.deepEqual(opencodeInvocation(args,true),{
+    args:['cmd.exe','/d','/v:off','/s','/c',args.join(' ')],windowsVerbatimArguments:true,
+  })
+  assert.throws(()=>opencodeInvocation([launcher,'run','evil&whoami'],true),/special characters/)
+  assert.deepEqual(opencodeInvocation(['G:/My Tools/opencode.exe','run'],true),{args:['G:/My Tools/opencode.exe','run']})
+})
+
+test('Windows launcher receives prompt and flags through cmd', {skip:process.platform !== 'win32'}, async t=>{
+  const {mkdtemp, writeFile, rm} = await import('node:fs/promises')
+  const {tmpdir} = await import('node:os')
+  const {join} = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(),'queue-launch-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  await writeFile(join(dir,'mock.cmd'),'@echo off\r\nnode "%~dp0mock.cjs" %*\r\n')
+  await writeFile(join(dir,'mock.cjs'),`
+    const text = require('node:fs').readFileSync(0,'utf8')
+    console.log(JSON.stringify({type:'text',sessionID:'developer',part:{text:text+'|'+process.argv.slice(2).join(' ')}}))
+  `)
+  const task = {work:dir,calls:[]}
+  const run = {queues:[{tasks:[task]}],model:'mock'}
+  const result = await opencode({task,run,role:'build',prompt:'hello & world',save(){}},['.\\\\mock.cmd'])
+  assert.equal(result,'hello & world|run --format json --model mock --agent build')
 })

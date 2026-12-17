@@ -1,10 +1,14 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.HOME = mkdtempSync(join(tmpdir(),'queue-ui-'))
+const first = join(process.env.HOME,'001.md'), second = join(process.env.HOME,'002.md')
+writeFileSync(first,'First task')
+writeFileSync(second,'depends: 001\nSecond task')
+dialog.showOpenDialog = async ()=>({canceled:false,filePaths:[second,first]})
 setTimeout(() => app.exit(1), 30000)
 async function smoke() {
   app.on('web-contents-created', (_, contents) => {
@@ -22,16 +26,23 @@ async function smoke() {
       while (!document.querySelector('article')) await new Promise(resolve=>setTimeout(resolve,50))
       document.querySelector('article > button').click()
       document.querySelector('#add').click()
+      const imported = [...document.querySelectorAll('article')][1]
+      ;[...imported.querySelectorAll('button')].find(x=>x.textContent==='Импорт .md').click()
+      while (document.querySelectorAll('article')[1].querySelectorAll('textarea').length !== 2) await new Promise(resolve=>setTimeout(resolve,50))
+      document.querySelector('#opencodeConfig').value = 'custom-config'
       console.log('Saving draft')
       document.querySelector('#save').click()
       while (!document.querySelector('#state').textContent.includes('сохранён')) {
         await new Promise(resolve=>setTimeout(resolve,50))
       }
       const data = await window.queue.call('load')
-      return data.queues.map(q=>q.tasks.length)
+      return {counts:data.queues.map(q=>q.tasks.length),imported:data.queues[1].tasks,config:data.opencodeConfig}
     })()
   `)
-  assert.deepEqual(counts,[2,1])
+  assert.deepEqual(counts,{
+    counts:[2,2],config:'custom-config',
+    imported:[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}],
+  })
   app.exit(0)
 }
 

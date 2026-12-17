@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','model','setup','checks','plan','chain','push']
+const fields = ['repo','base','model','opencodeExecutable','opencodeConfig','opencodeData','setup','checks','plan','chain','push']
 let queues = [], busy = false
 function item(parent, tag, text = '') {
   const node = document.createElement(tag)
@@ -45,6 +45,22 @@ function draw() {
       edit(card,t,'prompt','Что сделать и как проверить результат','textarea').rows = 3
     }
     button(card,'+ Задача',()=>{q.tasks.push({id:'',prompt:'',after:''});draw()})
+    button(card,'Импорт .md',async ()=>{
+      const imported = await call('import-markdown')
+      if (!imported.length || !queues.includes(q)) return
+      const existing = q.tasks.filter(t=>t.id.trim() || t.prompt.trim() || t.after.trim())
+      const ids = new Set(existing.map(t=>t.id.trim()))
+      for (const t of imported) {
+        if (ids.has(t.id)) throw Error('Задача уже существует: ' + t.id)
+        ids.add(t.id)
+      }
+      q.tasks = [...existing,...imported]
+      draw()
+      $('error').textContent = ''
+      const missing = [...new Set(imported.flatMap(t=>t.after.split(',').map(x=>x.trim()).filter(x=>x && !ids.has(x))))]
+      if (missing.length) $('error').textContent = 'Отсутствуют зависимости: ' + missing.join(', ') +
+        '. Добавьте задачи или уберите связи с уже выполненными задачами перед запуском.'
+    })
   }
 }
 function config() {
@@ -150,6 +166,6 @@ $('start').onclick = async () => {
 call('load').then(data=>{
   if (!data) return $('add').click()
   queues = data.queues
-  for (const key of fields) $(key)[$(key).type==='checkbox'?'checked':'value'] = data[key]
+  for (const key of fields) $(key)[$(key).type==='checkbox'?'checked':'value'] = data[key] ?? ($(key).type==='checkbox' ? false : '')
   draw()
 })
