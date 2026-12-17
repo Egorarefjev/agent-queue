@@ -30,9 +30,16 @@ export async function develop(ctx, agent = opencode) {
     task.setup = true
     save()
   }
-  if (run.plan && !task.plan) task.plan = (await ask('plan',brief + '\nPlan only. Identify reuse and edge cases.')).slice(-3000)
+  if (run.plan && !task.plan) {
+    task.plan = await ask('plan', brief +
+      '\nPlan only. Return an actionable implementation plan with relevant file paths, existing components to reuse, ' +
+      'contract constraints, edge cases and targeted checks. Keep it focused; for complex tasks aim for 8000–12000 characters ' +
+      'if needed. Short plans are fine for simple tasks. Avoid repeating the task text or dumping source code.')
+    save()
+  }
   const menu = run.checks.map((cmd,i) => [i,...cmd])
-  let prompt = brief + '\n' + (task.plan || '') +
+  const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan : ''
+  let prompt = brief + plan +
     '\nImplement in place. To request a check reply only CHECK <index>. ' +
     JSON.stringify(menu) + '. Otherwise summarize your changes.'
   const seen = new Set()

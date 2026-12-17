@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve the complete planning response, pass it to the developer, and show it in the task report.
+
 - Store new worktrees next to the installed Agent Queue in the ignored worktrees directory by default, with an optional custom path per run.
 
 - Redesigned the desktop queue editor with persistent settings, compact task prompts and separate run history.
