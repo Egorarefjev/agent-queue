@@ -1,0 +1,138 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { git } from '../src/git.js'
+import { prepare, read, save } from '../src/store.js'
+import { executeRun } from '../src/runner.js'
+
+function fixture(t) {
+  const root = fs.mkdtempSync(join(tmpdir(),'queue test '))
+  t.after(() => fs.rmSync(root,{recursive:true,force:true,maxRetries:5}))
+  const repo = join(root,'repo')
+  git(root,'init','-b','dev',repo)
+  git(repo,'config','user.name','Test')
+  git(repo,'config','user.email','test@example.org')
+  git(repo,'commit','--allow-empty','-m','base')
+  git(root,'init','--bare','origin')
+  git(repo,'remote','add','origin',join(root,'origin'))
+  const run = prepare({repo,base:'dev',push:true,model:'fake',checks:[[process.execPath,'-e','process.exit(0)']],
+    queues:[{name:'first',tasks:[{id:'a',prompt:'A'},{id:'b',prompt:'B',needs:['a']},{id:'c',prompt:'C'}]}]})
+  const file = join(root,run.id + '.json')
+  save(file,run)
+  return {root,repo,run,file,start:opts => executeRun(root,run.id,opts)}
+}
+
+async function agent({task,role}) {
+  if (role === 'review') return 'APPROVE'
+  fs.writeFileSync(join(task.work,task.id),task.id)
+  return 'done'
+}
+
+test('failed work stays isolated, retry brings it forward and pushes only the queue branch', async t => {
+  const {start,file,repo,root} = fixture(t)
+  await start({agent:async ctx => {
+    const answer = await agent(ctx)
+    if (ctx.task.id === 'a') throw Error('failure')
+    return answer
+  }})
+  const q = read(file).queues[0]
+  assert.deepEqual(q.tasks.map(t=>t.state),['needs_attention','pending','completed'])
+  assert.equal(git(repo,'ls-tree','--name-only',q.branch),'c')
+  await start({retry:{queue:0,id:'a'},agent:async ctx => {
+    if (ctx.task.id === 'a') assert.ok(fs.existsSync(join(ctx.task.work,'a')))
+    return agent(ctx)
+  }})
+  assert.equal(git(repo,'ls-tree','--name-only',q.branch),'a\nb\nc')
+  assert.equal(git(repo,'rev-list','--count','dev'),'1')
+  assert.equal(git(join(root,'origin'),'branch','--format=%(refname:short)'),q.branch)
+})
+
+test('resume pending commit without running the developer twice', async t => {
+  const {start,repo,file} = fixture(t)
+  await assert.rejects(start({agent,notify(run) {
+    if (run.queues[0].tasks[0].intent) throw Error('power loss')
+  }}), /power loss/)
+  const q = read(file).queues[0]
+  git(repo,'update-ref','refs/heads/'+q.branch,q.tasks[0].intent.commit,q.tip)
+  const calls = []
+  await start({agent:ctx => { calls.push(ctx.task.id); return agent(ctx) }})
+  assert.ok(!calls.includes('a'))
+  assert.equal(git(repo,'rev-list','--count',q.branch),'4')
+})
+
+test('skip during development resumes with the independent task', async t => {
+  const {start,file} = fixture(t)
+  const controller = new AbortController()
+  const result = await start({signal:controller.signal,agent:async ctx => {
+    controller.abort('skip')
+    ctx.signal.throwIfAborted()
+  }})
+  assert.equal(result.skipped,true)
+  await start({agent})
+  assert.deepEqual(read(file).queues[0].tasks.map(t=>t.state),['deferred','pending','completed'])
+})
+
+test('requested checks and review corrections stay within the same task', async t => {
+  const {start,file} = fixture(t)
+  const data = read(file)
+  data.queues[0].tasks.length = 1
+  data.queues.push({...data.queues[0],branch:data.queues[0].branch+'-next',
+    tasks:[{...data.queues[0].tasks[0],id:'other'}]})
+  data.chain = true
+  save(file,data)
+  const roles = []
+  await start({agent:async ctx => {
+    if (ctx.task.id === 'other') return agent(ctx)
+    roles.push(ctx.role)
+    if (roles.length === 1) return 'CHECK 0'
+    if (roles.length === 3) return 'Fix edge case'
+    if (roles.length === 4) {
+      fs.writeFileSync(join(ctx.task.work,'extra'),'fixed')
+      return 'fixed'
+    }
+    return agent(ctx)
+  }})
+  const [a,b] = read(file).queues
+  assert.deepEqual(roles,['build','fix','review','fix','review'])
+  assert.equal(a.tasks[0].results[0].kind,'requested:0')
+  assert.equal(a.tip,b.initial)
+  assert.equal(b.tasks[0].state,'completed')
+})
+
+test('only one process resumes after a crash and a rejected contender cannot unlock it', {timeout:30000}, async t => {
+  const {fork} = await import('node:child_process')
+  const {once} = await import('node:events')
+  const {root,run,start} = fixture(t)
+  const worker = new URL('../scripts/lock-worker.js', import.meta.url)
+  function spawnRunner() {
+    const child = fork(worker, [root,run.id])
+    t.after(() => { if (child.exitCode === null) child.kill() })
+    return child
+  }
+  async function race(children) {
+    await Promise.all(children.map(child => once(child,'message')))
+    return Promise.all(children.map(async child => {
+      const result = once(child,'message')
+      child.send('resume')
+      return (await result)[0]
+    }))
+  }
+  const original = spawnRunner()
+  assert.deepEqual(await race([original]), ['entered'])
+  const exited = once(original,'exit')
+  original.kill('SIGKILL')
+  await exited
+
+  const contenders = [spawnRunner(),spawnRunner()]
+  const results = await race(contenders)
+  assert.deepEqual([...results].sort(), ['Another run is active','entered'])
+  await assert.rejects(start({agent}), /Another run is active/)
+  const winner = contenders[results.indexOf('entered')]
+  const stopped = once(winner,'exit')
+  winner.kill('SIGKILL')
+  await stopped
+  const result = await start({agent})
+  assert.ok(result.run.queues[0].tasks.every(task => task.state === 'completed'))
+})

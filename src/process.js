@@ -1,0 +1,59 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
+
+const windows = process.platform === 'win32'
+export function environment() {
+  const keys = ['PATH','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','SYSTEMROOT','TEMP',
+    'TMP','TMPDIR','COMSPEC','PATHEXT','LANG','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME']
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => keys.includes(k.toUpperCase())))
+}
+
+export async function execute(cwd, [bin, ...args], { signal, line, env = {}, input, idle = 900000 } = {}) {
+  signal?.throwIfAborted()
+  // npm is commonly a .cmd shim on Windows. Use npm's JS entrypoint instead of a shell.
+  if (windows && bin === 'npm' && process.env.npm_execpath?.endsWith('npm-cli.js')) {
+    args.unshift(process.env.npm_execpath)
+    bin = 'node'
+  }
+  const child = spawn(bin, args, {
+    cwd, detached: !windows, windowsHide: true, env: {...environment(), ...env},
+  })
+  let output = '', failure, timer
+  function stop(reason) {
+    failure = reason
+    if (!child.pid) return
+    if (windows) spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'])
+    else {
+      try { process.kill(-child.pid, 'SIGKILL') } catch {}
+    }
+  }
+  function reset() {
+    clearTimeout(timer)
+    timer = setTimeout(() => stop(Error('No output before idle limit')), idle)
+  }
+  const abort = () => stop(signal.reason)
+  signal?.addEventListener('abort', abort, {once:true})
+  reset()
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', chunk => {
+      reset()
+      output = (output + chunk.toString()).slice(-5000)
+    })
+  }
+  if (line) createInterface({ input: child.stdout }).on('line', value => {
+    try { line(value) } catch (error) { stop(error) }
+  })
+  child.stdin.on('error', () => {})
+  child.stdin.end(input)
+  try {
+    const code = await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', resolve)
+    })
+    if (failure) throw failure
+    return {code, output}
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
