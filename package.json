@@ -11,7 +11,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "start": "electron desktop/main.js",
+    "start": "electron .",
     "queue": "node src/cli.js"
-  }
+  },
+  "main": "desktop/main.js"
 }
