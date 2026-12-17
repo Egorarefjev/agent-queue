@@ -57,6 +57,8 @@ async function smoke() {
       if (document.querySelector('.task-error').textContent) throw Error('Stale dependency warning')
       byId('collapse-all').click()
       if (!document.querySelector('.task').closest('article').querySelector('.queue-actions').parentElement.hidden) throw Error('Queue not collapsed')
+      byId('prettier-format').click()
+      if(!byId('format').value.includes('{files}')) throw Error('Formatter preset missing placeholder')
       byId('profile-name').value='Kladit'
       byId('profile-save').click()
       await wait(()=>byId('profile-select').value==='Kladit')
@@ -77,6 +79,7 @@ async function smoke() {
   assert.deepEqual(data.queues[0].tasks,[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}])
   assert.equal(data.workDirectory,home+'/custom-worktrees')
   assert.equal(data.contextLimit,'262144')
+  assert.match(data.format,/prettier.*\{files\}/)
   assert.equal(data.fixContextThreshold,'75')
   assert.equal(data.opencodeConfig,join(home,'opencode.json'))
   assert.equal(data.checks,'["npm","test"]\n["node","-e","console.log(\\"a b\\")"]')
@@ -88,6 +91,7 @@ async function smoke() {
     (async()=>{
       while(!document.querySelector('.task')) await new Promise(resolve=>setTimeout(resolve,25))
       while(![...document.querySelector('#profile-select').options].some(o=>o.value==='Kladit')) await new Promise(resolve=>setTimeout(resolve,25))
+      if(!document.querySelector('#format').value.includes('{files}')) throw Error('Formatter settings not restored')
       if(document.querySelector('#contextLimit').value!=='262144' || document.querySelector('#fixContextThreshold').value!=='75') throw Error('Context settings not restored')
       return {workDirectory:document.querySelector('#workDirectory').value, model:document.querySelector('#model').value, checks:document.querySelector('#checks').value,
         name:document.querySelector('.queue-heading input:not([type=checkbox])').value, tasks:document.querySelectorAll('.task').length, collapsed:document.querySelector('.queue-actions:not(.compact-actions)').parentElement.hidden}

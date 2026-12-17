@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','setup','checks','plan','chain','push']
+const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','setup','format','checks','plan','chain','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun, profiles=[]
 const emptyTask = () => ({id:'',prompt:'',after:''})
@@ -16,6 +16,7 @@ function errorText(error) {
     .replace('Provide at least one check as an argument array','Добавьте хотя бы одну команду проверки в настройках.')
     .replace('Choose a repository, base branch and model','Укажите репозиторий, исходную ветку и модель.')
     .replace('Expected an absolute path for workDirectory','Укажите абсолютный путь к папке рабочих копий.')
+    .replace('Each formatter must have exactly one {files} argument','Каждая команда форматирования должна содержать один аргумент {files}.')
     .replace('Invalid context limit','Укажите целое положительное число токенов контекста.')
     .replace('Invalid fix context threshold','Порог новой сессии должен быть от 0 до 100%.')
     .replace('Select queues','Выберите хотя бы одну очередь.')
@@ -161,7 +162,7 @@ function selected() {
   data.queues = queues.filter(q=>q.selected).map(q=>({
     name:q.name, tasks:q.tasks.map(t=>({id:t.id.trim(),prompt:t.prompt,needs:dependencies(t)})),
   }))
-  return {...data,setup:commands(data.setup),checks:commands(data.checks)}
+  return {...data,setup:commands(data.setup),format:commands(data.format),checks:commands(data.checks)}
 }
 function switchView(view) {
   currentView = view
@@ -171,7 +172,7 @@ function switchView(view) {
   $('history').setAttribute('aria-pressed',String(view==='monitor'))
 }
 const labels = {running:'В работе',completed:'Готово',pending:'Ожидает',needs_attention:'Нужно исправить',deferred:'Отложено'}
-const phases = {prepare:'Подготовка',setup:'Зависимости',plan:'План',build:'Разработка',fix:'Исправление',verify:'Проверка',requested:'Проверка по запросу',review:'Ревью'}
+const phases = {prepare:'Подготовка',setup:'Зависимости',format:'Форматирование',plan:'План',build:'Разработка',fix:'Исправление',verify:'Проверка',requested:'Проверка по запросу',review:'Ревью'}
 const phaseLabel = name => phases[name?.split(':')[0]] || name || '—'
 const number = n => Number.isFinite(n) ? n.toLocaleString('ru-RU') : '—'
 function duration(ms) {
@@ -357,10 +358,16 @@ function report(run, live) {
         }
         for(const r of t.results) item(details,'p',phaseLabel(r.kind)+' · '+duration(r.ms)+' · код '+r.code)
       }
-      if(!live && ['needs_attention','deferred'].includes(t.state)) button(task,'Повторить '+t.id,()=>launch('resume',{id:run.id,retry:{queue:i,id:t.id}}))
+      if(!live && ['needs_attention','deferred'].includes(t.state)) {
+        button(task,'Повторить '+t.id,()=>launch('resume',{id:run.id,retry:{queue:i,id:t.id}}))
+        if($('format').value.trim()) button(task,'Повторить с автоформатированием',()=>resumeWithFormat(run.id,{queue:i,id:t.id}))
+      }
     }
   })
-  if(!live && run.queues.some(q=>q.pushError || q.tasks.some(t=>t.state!=='completed'))) button(box,'Продолжить запуск',()=>launch('resume',{id:run.id}))
+  if(!live && run.queues.some(q=>q.pushError || q.tasks.some(t=>t.state!=='completed'))) {
+    button(box,'Продолжить запуск',()=>launch('resume',{id:run.id}))
+    if($('format').value.trim()) button(box,'Продолжить с автоформатированием',()=>resumeWithFormat(run.id))
+  }
 }
 function renderRuns(runs,live) {
   const open = new Map([...$('monitor').querySelectorAll('details')].map(x=>[x.dataset.key,x.open]))
@@ -370,6 +377,11 @@ function renderRuns(runs,live) {
   runs.forEach(run=>report(run,live))
   for(const d of $('monitor').querySelectorAll('details')) if(open.has(d.dataset.key)) d.open=open.get(d.dataset.key)
   updateTimers()
+}
+function resumeWithFormat(id,retry) {
+  const format=commands($('format').value)
+  if(!format.length) throw Error('Укажите команду форматирования в настройках.')
+  if(confirm('Применить команды автоформатирования к существующему запуску?')) return launch('resume',{id,retry,format})
 }
 async function historyView() {
   switchView('monitor')
@@ -450,6 +462,7 @@ $('profile-load').onclick=()=>{
   const p=profiles.find(p=>p.name===$('profile-select').value)
   if(!p) return
   for(const key of fields) if(p.settings[key]!==undefined) $(key)[$(key).type==='checkbox'?'checked':'value']=p.settings[key]
+  $('format').value=p.settings.format??''
   $('profile-name').value=p.name
   changed()
 }
@@ -472,6 +485,11 @@ $('import-config').onclick = async () => {
     }
     changed()
   } catch(error) { showError(error) }
+}
+$('prettier-format').onclick = () => {
+  if($('format').value.trim() && !confirm('Заменить текущую команду форматирования?')) return
+  $('format').value='npm exec --offline --yes=false -- prettier --write --ignore-unknown -- {files}'
+  changed()
 }
 $('npm-checks').onclick = () => {
   if ($('checks').value.trim() && $('checks').value.trim()!=='node --test' && !confirm('Заменить текущие команды проверок?')) return

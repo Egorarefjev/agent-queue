@@ -64,14 +64,14 @@ export function workspace(root, run, queue, task, save) {
   save()
 }
 
-export function snapshot(work, base) {
+export function snapshot(work, base, {checkWhitespace=true} = {}) {
   if (git(work, 'rev-parse', 'HEAD') !== base) throw Error('Unexpected HEAD')
   git(work, 'add', '-A')
   const files = git(work, 'diff', '--cached', '--name-only', '-z', base).split('\0')
   if (files.some(file => /(^|\/)(\.env($|\.)|id_rsa$|id_ed25519$|[^/]+\.(pem|key)$)/i.test(file))) {
     throw Error('Sensitive filename in changes')
   }
-  git(work, 'diff', '--cached', '--check', base)
+  if(checkWhitespace) git(work, 'diff', '--cached', '--check', base)
   return git(work, 'write-tree')
 }
 

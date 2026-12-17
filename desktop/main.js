@@ -14,14 +14,14 @@ const profiles = join(root,'profiles.json')
 const file = id => join(root,id + '.json')
 let window, active
 
-async function start(id, retry) {
+async function start(id, retry, format) {
   if (active) throw Error('A run is already active')
   do {
     const controller = new AbortController()
     active = {id,controller}
     try {
       const result = await executeRun(root,id,{
-        signal:controller.signal, retry,
+        signal:controller.signal, retry, format,
         notify:run => window.webContents.send('progress', run),
       })
       if (!result.skipped) break
@@ -82,7 +82,7 @@ export const ready = app.whenReady().then(async () => {
       save(file(run.id),run)
       return start(run.id)
     }
-    if (action === 'resume') return start(data.id,data.retry)
+    if (action === 'resume') return start(data.id,data.retry,data.format)
   })
   await window.loadFile(join(import.meta.dirname,'index.html'))
 })
