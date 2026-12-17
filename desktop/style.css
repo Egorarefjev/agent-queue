@@ -104,3 +104,58 @@ select{font:inherit;color:inherit;width:100%;margin-top:5px;border:1px solid var
 .journal-error{color:var(--danger)}
 .journal-row pre{grid-column:1/-1;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0;background:var(--bg);border-radius:5px;padding:8px;font-size:12px}
 .phase-format{background:#9ed1c8}
+
+/* Run monitoring is independent of the queue editor. */
+.layout.monitor-layout{grid-template-columns:minmax(0,1fr)}
+.monitor-layout main{padding:24px clamp(16px,4vw,48px)}
+#monitor{width:100%;max-width:1440px;margin:0 auto}
+.report-card{padding:24px;margin-top:12px}
+.run-header,.active-heading,.task-status{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.run-header>div:first-child,.active-heading>div:first-child,.task-status>div:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.run-header h1,.active-heading h2{margin-bottom:3px}
+.run-header h1{font-size:27px}
+.active-heading h2{font-size:21px}
+.run-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.report-card .run-actions button{margin:0}
+.run-meta{display:flex;gap:5px 16px;flex-wrap:wrap;margin:12px 0 20px}
+.status-pill{display:inline-flex;align-items:center;gap:6px;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:650;background:#303846;color:var(--muted);white-space:nowrap}
+.status-pill:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.status-pill.running{background:#263950;color:#a7c7ff}
+.status-pill.completed{background:#203d35;color:var(--accent)}
+.status-pill.needs_attention{background:#452e2b;color:var(--danger)}
+.status-pill.deferred{background:#463c2d;color:#edcc91}
+.active-task{background:var(--surface);border:1px solid #49566b;border-radius:10px;padding:20px;margin-bottom:20px}
+.active-metrics{margin:16px 0}
+.active-metrics .metric{padding:12px}
+.metric .clock,.metric strong{font-size:20px;font-weight:650;color:var(--text);font-variant-numeric:tabular-nums}
+.current-operation{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;padding:10px 0}
+.current-operation strong{color:#a7c7ff}
+.stage-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:7px;margin:12px 0 16px;padding:0;list-style:none}
+.stage-list li{border:1px solid var(--border);border-radius:7px;padding:8px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.stage-list li small{flex-basis:100%}
+.stage-list .stage-current{border-color:#7caaf5;background:#263950;color:#c7daff;font-weight:650}
+.stage-list .stage-done{color:var(--accent)}
+.stage-icon{font-size:14px}
+.failure-panel{padding:12px;margin:12px 0;background:#352521;border:1px solid #825245;border-radius:7px;display:grid;gap:4px;color:var(--danger)}
+.failure-panel small{color:var(--danger)}
+.failure-panel pre,.journal-row pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}
+.call-card{padding:12px;margin-top:10px;border:1px solid var(--border);border-radius:7px}
+.call-card>small{display:block;margin:5px 0}
+.tool-counts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.tool-counts span{padding:4px 8px;background:var(--bg);border-radius:4px;font-size:12px;color:var(--muted)}
+.task-list{margin-top:24px}
+.task-status>div:first-child small,.history-list td small{display:block}
+.task-status strong{font-size:15px}
+.run-task{padding:13px 0}
+.history-list{overflow:auto;border:1px solid var(--border);border-radius:8px;margin:16px 0;background:var(--panel)}
+.history-list table{width:100%;border-collapse:collapse;text-align:left}
+.history-list th{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap}
+.history-list td,.history-list th{padding:12px;border-bottom:1px solid var(--border)}
+.history-list tr:last-child td{border-bottom:0}
+.history-list td:first-child{min-width:150px;overflow-wrap:anywhere}
+.history-list td:nth-child(4),.history-list td:nth-child(5){font-variant-numeric:tabular-nums;white-space:nowrap}
+.history-actions{white-space:nowrap}
+.history-actions button{padding:6px 9px;margin-right:5px}
+.history-list .selected-history{background:#273344}
+.phase-commit{background:var(--accent)}
+@media(max-width:900px){.report-card{padding:16px}.active-task{padding:14px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
