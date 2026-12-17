@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Redesigned the desktop queue editor with persistent settings, compact task prompts and separate run history.
+- Autosave settings and task edits, report save failures, and import existing queue JSON settings.
+- Validate before launching, display missing dependencies inline and keep the editor visible when checks are missing.
+
 - Import multiple Markdown task files with existing depends: headers, preserving their prompts and task IDs.
 - Configure the OpenCode executable or Windows launcher, provider configuration and data directory per run.
 
