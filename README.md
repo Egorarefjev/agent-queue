@@ -66,3 +66,13 @@ When the branch has advanced, retry copies pending changes to a new worktree usi
 Drafts, task text, summaries, run state and reports are private local files in `.agent-queue` under your home directory. Worktree files and installed dependencies belong in the configured work directory. Protect that directory. The runner imports Markdown task definitions only. It does not migrate previous orchestrator sessions, reports or completed states.
 
 Only one runner can own a local state directory. Stop older versions before upgrading. Windows uses a named pipe and Linux uses an abstract Unix socket. Neither needs a TCP port or a stale file cleanup step. Use a local home directory in a single OS session, not a shared directory across hosts or containers.
+
+### Наблюдение за запуском
+
+На вкладке «Запуски» отображаются доля завершённых задач, состояния очередей,
+время текущей попытки и этапов, последний инструмент OpenCode и время с последнего
+вывода процесса. График показывает выходные токены завершённых шагов; входные и
+прочитанные из кэша токены последнего шага показаны отдельно. Накопленные токены
+не являются размером текущего контекста. Старые отчёты без новых событий остаются
+доступны, но не содержат исторического графика. Очереди в редакторе можно
+сворачивать, их состояние сохраняется в черновике.

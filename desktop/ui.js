@@ -104,12 +104,16 @@ function draw() {
     name.value = q.name; name.placeholder = 'Название очереди'; name.setAttribute('aria-label','Название очереди')
     name.oninput = () => { q.name = name.value; changed() }
     item(row,'span',q.tasks.length + ' задач')
+    const toggle = button(row,q.collapsed?'Развернуть':'Свернуть',()=>{q.collapsed=!q.collapsed;draw();void saveDraft()})
+    toggle.setAttribute('aria-expanded',String(!q.collapsed))
     button(row,'Удалить',()=>{
       if (confirm('Удалить очередь из черновика?')) {
         queues = queues.filter(x=>x!==q); draw(); changed()
       }
     })
-    const actions = item(card,'div'); actions.className = 'queue-actions'
+    item(card,'p').className = 'task-error'
+    const body = item(card,'div'); body.hidden = !!q.collapsed
+    const actions = item(body,'div'); actions.className = 'queue-actions'
     button(actions,'Импорт .md',async ()=>{
       const imported = await call('import-markdown')
       if (!imported.length || !queues.includes(q)) return
@@ -123,9 +127,8 @@ function draw() {
       draw(); changed()
     })
     button(actions,'+ Задача',()=>{q.tasks.push(emptyTask());draw();changed()})
-    item(card,'p').className = 'task-error'
     for (const t of q.tasks) {
-      const task = item(card,'div'); task.className = 'task'
+      const task = item(body,'div'); task.className = 'task'
       const head = item(task,'div'); head.className = 'task-head'
       edit(head,t,'id','Имя задачи')
       const after = edit(head,t,'after','Зависимости (необязательно)')
@@ -166,51 +169,159 @@ function switchView(view) {
   $('history').setAttribute('aria-pressed',String(view==='monitor'))
 }
 const labels = {running:'В работе',completed:'Готово',pending:'Ожидает',needs_attention:'Нужно исправить',deferred:'Отложено'}
+const phases = {prepare:'Подготовка',setup:'Зависимости',plan:'План',build:'Разработка',fix:'Исправление',verify:'Проверка',requested:'Проверка по запросу',review:'Ревью'}
+const phaseLabel = name => phases[name?.split(':')[0]] || name || '—'
+const number = n => Number.isFinite(n) ? n.toLocaleString('ru-RU') : '—'
+function duration(ms) {
+  const sec = Math.max(0,Math.floor(ms/1000))
+  return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':')
+}
+function timed(node,start,end) {
+  if (!Number.isFinite(start)) {node.textContent='—';return}
+  node.dataset.start = start
+  if (Number.isFinite(end)) node.dataset.end = end
+  node.classList.add('clock')
+}
+function updateTimers() {
+  const now = Date.now()
+  for (const node of $('monitor').querySelectorAll('[data-start]')) {
+    const ms = Math.max(0,Number(node.dataset.end ?? now)-Number(node.dataset.start))
+    if (node.classList.contains('phase-segment')) {
+      node.style.flexGrow = Math.max(1,ms)
+      node.title = node.dataset.label + ' · ' + duration(ms)
+    } else node.textContent = duration(ms)
+  }
+}
+setInterval(updateTimers,1000)
+function progress(parent,tasks) {
+  const counts = Object.keys(labels).map(state=>[state,tasks.filter(t=>t.state===state).length])
+  const done = counts.find(([s])=>s==='completed')[1]
+  const line = item(parent,'div');line.className='progress-caption'
+  item(line,'strong',done+' / '+tasks.length+' задач · '+(tasks.length?Math.round(done/tasks.length*100):0)+'%')
+  item(line,'small',counts.filter(([s,n])=>n && s!=='completed').map(([s,n])=>labels[s]+': '+n).join(' · '))
+  const bar = item(parent,'div');bar.className='progress-track'
+  bar.setAttribute('role','img');bar.setAttribute('aria-label',line.textContent)
+  for (const [state,n] of counts) if(n) {
+    const segment = item(bar,'div');segment.className='progress-segment '+state
+    segment.style.flexGrow=n;segment.title=labels[state]+': '+n
+  }
+}
+function timeline(parent,t,active) {
+  const data = (t.timeline || []).filter(p=>Number.isFinite(p.started))
+  if (!data.length) return
+  item(parent,'small','Время этапов (включая повторные попытки)')
+  const bar = item(parent,'div');bar.className='timeline-track'
+  const legend = item(parent,'div');legend.className='chart-legend'
+  for (const p of data) {
+    const key=p.name.split(':')[0], label=phaseLabel(p.name)
+    const end=p.finished ?? (active?undefined:Math.max(p.started,t.finished??p.started))
+    const segment=item(bar,'div');segment.className='phase-segment phase-'+key
+    segment.dataset.label=label;timed(segment,p.started,end)
+    const entry=item(legend,'span');entry.className='legend-entry'
+    item(entry,'i').className='phase-'+key
+    item(entry,'span',label+' ')
+    timed(item(entry,'span'),p.started,end)
+  }
+}
+function callMetrics(parent,c,active) {
+  const head=item(parent,'div');head.className='call-heading'
+  item(head,'strong',phaseLabel(c.role))
+  timed(item(head,'span'),c.started,c.finished??(Number.isFinite(c.ms)?c.started+c.ms:active?undefined:c.lastOutputAt??c.started))
+  item(head,'small','Шагов: '+(c.steps??0))
+  if(c.lastTool) item(head,'small','Последний инструмент: '+c.lastTool.name)
+  if(active && c.lastOutputAt) {
+    item(head,'small','С последнего вывода:')
+    timed(item(head,'span'),c.lastOutputAt)
+  }
+  const sample=c.samples?.at(-1)
+  if(sample) {
+    const metrics=item(parent,'div');metrics.className='metric-grid'
+    for(const [label,value] of [['Вход',sample.input],['Чтение кэша',sample.cacheRead],['Выход',sample.output]]) {
+      const m=item(metrics,'div');item(m,'small',label);item(m,'strong',number(value))
+    }
+    const samples=c.samples.slice(-24)
+    item(parent,'small','Выходные токены за последние '+samples.length+' шагов')
+    const chart=item(parent,'div');chart.className='token-chart'
+    chart.setAttribute('role','img');chart.setAttribute('aria-label','Выходные токены по шагам: '+samples.map(s=>s.step+': '+number(s.output)).join(', '))
+    const max=Math.max(1,...samples.map(s=>s.output??0))
+    for(const s of samples) {
+      const col=item(chart,'div');col.className='chart-column';col.title='Шаг '+s.step+' · '+number(s.output)+' токенов'
+      const bar=item(col,'div');bar.style.height=(100*(s.output??0)/max)+'%'
+    }
+    item(parent,'small','Последний завершённый шаг. Это не заполненность контекста.')
+  }
+  item(parent,'small','Накопленные токены: '+JSON.stringify(c.tokens??{})+' · '+JSON.stringify(c.tools??{}))
+}
 function report(run, live) {
   const box = item($('monitor'),'div'); box.className='report-card'
-  item(box,'small',run.repo + ' · ' + run.model + ' · ' + run.id)
+  item(box,'small',run.repo+' · '+run.model+' · '+run.id)
   if (live) {
     button(box,'Пауза',()=>call('pause',{id:run.id}))
     button(box,'Отложить текущую',()=>call('skip',{id:run.id}))
   }
+  const tasks=run.queues.flatMap(q=>q.tasks)
+  progress(box,tasks)
+  const activeTask=live && tasks.find(t=>t.state==='running' && !t.finished)
+  if(activeTask) {
+    const current=item(box,'div');current.className='call-heading'
+    item(current,'strong',activeTask.id+' · '+phaseLabel(activeTask.phase))
+    const phase=activeTask.timeline?.at(-1)
+    item(current,'small','Время этапа:')
+    timed(item(current,'span'),phase?.started,phase?.finished)
+  }
   run.queues.forEach((q,i)=>{
-    item(box,'h3',q.name)
-    item(box,'small',q.branch + (q.pushError ? ' · Отправка ожидает повтора' : ''))
+    const queue=item(box,'details');queue.className='run-queue';queue.dataset.key=run.id+':queue:'+i
+    queue.open=run.queues.length===1 || q.tasks.some(t=>t.state==='running')
+    const summary=item(queue,'summary',q.name)
+    progress(summary,q.tasks)
+    const working=q.tasks.find(t=>t.state==='running')
+    if(live && working) item(summary,'small',working.id+' · '+phaseLabel(working.phase))
+    item(queue,'small',q.branch+(q.pushError?' · Отправка ожидает повтора':''))
     for (const t of q.tasks) {
-      const waiting = t.needs.filter(id=>!q.tasks.some(x=>x.id===id && x.state==='completed'))
-      const state = !live && t.state==='running' ? 'Прервано' : labels[t.state]
-      item(box,'p',[t.id,state,waiting.length ? 'Ждёт ' + waiting.join(', ') : '',t.phase,t.commit?.slice(0,8),t.error].filter(Boolean).join(' · '))
-      if (t.plan) {
-        const plan = item(box,'details')
-        plan.dataset.key = run.id+':'+i+':'+t.id+':plan'
-        item(plan,'summary','План реализации · ' + t.plan.length + ' символов')
-        item(plan,'p',t.plan)
+      const task=item(queue,'section');task.className='run-task'
+      const waiting=t.needs.filter(id=>!q.tasks.some(x=>x.id===id && x.state==='completed'))
+      const active=live && t.state==='running' && !t.finished
+      const state=!live && t.state==='running'?'Прервано':labels[t.state]
+      const heading=item(task,'div');heading.className='task-status'
+      item(heading,'strong',t.id)
+      item(heading,'span',state).className='status-label '+t.state
+      if(t.phase && t.state!=='pending') item(heading,'small',phaseLabel(t.phase))
+      if(t.started) timed(item(heading,'span'),t.started,t.finished??(active?undefined:Math.max(t.started,...(t.timeline??[]).map(p=>p.finished??p.started),...(t.calls??[]).map(c=>c.finished??c.lastOutputAt??c.started??0))))
+      if(waiting.length || t.commit || t.error) item(task,'small',[waiting.length?'Ждёт '+waiting.join(', '):'',t.commit?.slice(0,8),t.error].filter(Boolean).join(' · '))
+      if(active) {
+        timeline(task,t,true)
+        const c=t.calls?.at(-1)
+        if(c && !c.finished && c.ms===undefined) callMetrics(task,c,true)
       }
-      if (t.work) {
-        const details = item(box,'details')
-        details.dataset.key = run.id+':'+i+':'+t.id
-        item(details,'summary','Отчёт · вызовов ' + t.calls.length + ' · проверок ' + t.results.length)
+      if(t.plan) {
+        const plan=item(task,'details');plan.dataset.key=run.id+':'+i+':'+t.id+':plan'
+        item(plan,'summary','План реализации · '+t.plan.length+' символов');item(plan,'p',t.plan)
+      }
+      if(t.work) {
+        const details=item(task,'details');details.dataset.key=run.id+':'+i+':'+t.id
+        item(details,'summary','Отчёт · вызовов '+t.calls.length+' · проверок '+t.results.length)
         item(details,'small',t.work)
-        if (t.conflict) item(details,'p','Конфликт · ' + t.conflict)
-        for (const c of t.calls) item(details,'p',c.role + ' · ' + Math.round((c.ms??0)/1000) + ' c · ' + JSON.stringify(c.tokens) + ' ' + JSON.stringify(c.tools))
-        for (const r of t.results) item(details,'p',r.kind + ' · ' + r.ms + ' мс · код ' + r.code)
+        if(t.conflict) item(details,'p','Конфликт · '+t.conflict)
+        if(!active) timeline(details,t,false)
+        for(const c of t.calls) {
+          if(active && c===t.calls.at(-1) && !c.finished && c.ms===undefined) continue
+          callMetrics(item(details,'div'),c,false)
+        }
+        for(const r of t.results) item(details,'p',phaseLabel(r.kind)+' · '+duration(r.ms)+' · код '+r.code)
       }
-      if (!live && ['needs_attention','deferred'].includes(t.state)) {
-        button(box,'Повторить ' + t.id,()=>launch('resume',{id:run.id,retry:{queue:i,id:t.id}}))
-      }
+      if(!live && ['needs_attention','deferred'].includes(t.state)) button(task,'Повторить '+t.id,()=>launch('resume',{id:run.id,retry:{queue:i,id:t.id}}))
     }
   })
-  if (!live && run.queues.some(q=>q.pushError || q.tasks.some(t=>t.state!=='completed'))) {
-    button(box,'Продолжить запуск',()=>launch('resume',{id:run.id}))
-  }
+  if(!live && run.queues.some(q=>q.pushError || q.tasks.some(t=>t.state!=='completed'))) button(box,'Продолжить запуск',()=>launch('resume',{id:run.id}))
 }
 function renderRuns(runs,live) {
-  const open = new Set([...$('monitor').querySelectorAll('details[open]')].map(x=>x.dataset.key))
+  const open = new Map([...$('monitor').querySelectorAll('details')].map(x=>[x.dataset.key,x.open]))
   $('monitor').replaceChildren()
   item($('monitor'),'h1',live?'Текущий запуск':'Запуски')
-  if (!runs.length) item($('monitor'),'p','Запусков пока нет')
+  if(!runs.length) item($('monitor'),'p','Запусков пока нет')
   runs.forEach(run=>report(run,live))
-  for (const d of $('monitor').querySelectorAll('details')) d.open = open.has(d.dataset.key)
+  for(const d of $('monitor').querySelectorAll('details')) if(open.has(d.dataset.key)) d.open=open.get(d.dataset.key)
+  updateTimers()
 }
 async function historyView() {
   switchView('monitor')
@@ -254,6 +365,8 @@ listen(run=>{
   if (currentView==='monitor') renderRuns([run],true)
 })
 window.onunhandledrejection = e => { showError(e.reason) }
+$('collapse-all').onclick = () => {for(const q of queues) q.collapsed=true;draw();void saveDraft()}
+$('expand-all').onclick = () => {for(const q of queues) q.collapsed=false;draw();void saveDraft()}
 $('add').onclick = () => { queues.push({name:'',selected:true,tasks:[emptyTask()]});draw();changed() }
 $('pick').onclick = async () => {
   const path = await call('pick')

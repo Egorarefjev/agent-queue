@@ -1,4 +1,5 @@
 import { execute } from './process.js'
+import { recordStep } from './telemetry.js'
 
 // Support the previous Windows launcher without enabling a shell for checks.
 // OpenCode receives prompts through stdin, and arguments must be shell-safe.
@@ -27,7 +28,7 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
   const config = run.opencodeConfig || process.env.OPENCODE_CONFIG
   if (config) env.OPENCODE_CONFIG = config
   if (run.opencodeData) env.XDG_DATA_HOME = run.opencodeData
-  const call = {role, started:Date.now(), tools:{}, tokens:{}, steps:0}
+  const call = {role, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
   task.calls.push(call)
   save()
   let answer = ''
@@ -35,6 +36,13 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
     const invocation = opencodeInvocation(args)
     const {code} = await execute(task.work, invocation.args, {
       signal, input:prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
+      activity() {
+        const now = Date.now()
+        if (!call.lastOutputAt || now-call.lastOutputAt >= 2000) {
+          call.lastOutputAt = now
+          save()
+        }
+      },
       line(line) {
         if (!line.trim()) return
         const event = JSON.parse(line)
@@ -51,24 +59,31 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
         }
         if (id && id !== call.session) throw Error('Session changed')
         if (event.type === 'text') answer += part.text || ''
+        const at = Date.now()
+        call.lastOutputAt = at
         if (event.type === 'tool_use') {
-          const key = 'tool:' + part.tool
+          const tool = typeof part.tool === 'string' ? part.tool.slice(0,80) : 'unknown'
+          const key = 'tool:' + tool
           call.tools[key] = (call.tools[key] || 0) + 1
-        }
-        if (event.type === 'step_finish') {
-          if (++call.steps > 120) throw Error('Step limit exceeded')
-          const tokens = part.tokens || {}
-          for (const [k,v] of Object.entries({...tokens, cacheRead:tokens.cache?.read, cacheWrite:tokens.cache?.write})) {
-            if (typeof v === 'number') call.tokens[k] = (call.tokens[k] || 0) + v
-          }
+          call.lastTool = {name:tool,at}
+          call.lastEvent = {kind:'tool_use',at}
           save()
+        } else if (event.type === 'step_finish') {
+          if (++call.steps > 120) throw Error('Step limit exceeded')
+          recordStep(call,part,at)
+          call.lastEvent = {kind:'step_finish',at}
+          save()
+        } else if (['step_start','text','reasoning'].includes(event.type)) {
+          call.lastEvent = {kind:event.type,at}
+          if (event.type !== 'reasoning') save()
         }
       },
     })
     if (code !== 0 || !call.session || !answer.trim()) throw Error('Incomplete OpenCode response')
     return answer.trim()
   } finally {
-    call.ms = Date.now() - call.started
+    call.finished = Date.now()
+    call.ms = call.finished - call.started
     save()
   }
 }

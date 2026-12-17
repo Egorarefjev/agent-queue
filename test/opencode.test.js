@@ -23,6 +23,11 @@ test('OpenCode JSON stream uses stdin and resumes only the developer', async () 
   assert.equal(task.session,'developer')
   assert.equal(task.calls[0].tokens.cacheRead,2)
   assert.equal(task.calls[0].tools['tool:read'],1)
+  assert.equal(task.calls[0].samples[0].input,15)
+  assert.equal(task.calls[0].samples[0].cacheRead,2)
+  assert.equal(task.calls[0].lastTool.name,'read')
+  assert.equal(task.calls[0].lastEvent.kind,'text')
+  assert.ok(task.calls[0].finished >= task.calls[0].started)
 })
 
 test('passes explicit provider config and data directory only to OpenCode', async () => {

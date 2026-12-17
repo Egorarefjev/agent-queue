@@ -1,0 +1,36 @@
+// Phase timing is observation only. It never changes scheduler decisions.
+export function finishPhase(task, at = Date.now()) {
+  const phase = task.timeline?.at(-1)
+  if (phase && phase.finished === undefined) phase.finished = Math.max(phase.started,at)
+}
+
+export function startPhase(task, name, at = Date.now()) {
+  const phase = task.timeline?.at(-1)
+  if (phase?.name === name && phase.finished === undefined) return
+  finishPhase(task,at)
+  task.phase = name
+  ;(task.timeline ??= []).push({name,started:at})
+}
+
+// A crashed process cannot report the actual stop time. Close its last phase at
+// the last known event, rather than charging the entire time until recovery.
+export function recoverPhase(task) {
+  const phase = task.timeline?.at(-1)
+  if (!phase || phase.finished !== undefined) return
+  const last = Math.max(phase.started,
+    ...task.calls.map(c=>Math.max(c.started ?? 0,c.lastOutputAt ?? 0,c.lastEvent?.at ?? 0,c.finished ?? 0)),
+    ...task.results.map(r=>r.finished ?? 0))
+  finishPhase(task,last)
+}
+
+export function recordStep(call, part, at = Date.now()) {
+  const tokens = part.tokens || {}
+  const sample = {at,step:call.steps}
+  for (const [k,v] of Object.entries({...tokens, cacheRead:tokens.cache?.read, cacheWrite:tokens.cache?.write})) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      call.tokens[k] = (call.tokens[k] || 0) + v
+      sample[k] = v
+    }
+  }
+  ;(call.samples ??= []).push(sample)
+}
