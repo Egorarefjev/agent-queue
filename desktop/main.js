@@ -5,10 +5,12 @@ import { homedir } from 'node:os'
 import { executeRun } from '../src/runner.js'
 import { read, save, prepare, defaultWorkDirectory } from '../src/store.js'
 import { readMarkdownTasks } from '../src/markdown.js'
+import { listProfiles, saveProfile, deleteProfile } from '../src/profiles.js'
 import { importLegacyConfig } from '../src/legacy-config.js'
 
 const root = join(homedir(), '.agent-queue')
 const draft = join(root,'draft.json')
+const profiles = join(root,'profiles.json')
 const file = id => join(root,id + '.json')
 let window, active
 
@@ -61,6 +63,9 @@ export const ready = app.whenReady().then(async () => {
       })
       return result.canceled ? null : importLegacyConfig(JSON.parse(fs.readFileSync(result.filePaths[0],'utf8').replace(/^\uFEFF/,'')))
     }
+    if (action === 'profiles') return listProfiles(profiles)
+    if (action === 'save-profile') return saveProfile(profiles,data)
+    if (action === 'delete-profile') return deleteProfile(profiles,data)
     if (action === 'validate') { prepare(data); return true }
     if (action === 'load') return fs.existsSync(draft) ? read(draft) : null
     if (action === 'save') return save(draft,data)

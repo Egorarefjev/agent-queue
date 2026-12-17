@@ -16,6 +16,14 @@
 <aside id="settings">
   <div class="section-heading"><h2>Настройки</h2><button id="import-config">Импорт JSON</button></div>
   <div class="settings-group">
+    <h3>Профили проектов</h3>
+    <label>Сохранённые профили<select id="profile-select"><option value="">Не выбран</option></select></label>
+    <div class="profile-actions"><button id="profile-load">Применить</button><button id="profile-delete">Удалить</button></div>
+    <label>Название профиля<input id="profile-name" maxlength="80" placeholder="Например, Kladit"></label>
+    <button id="profile-save">Сохранить профиль</button>
+    <p class="hint">Профиль хранит настройки проекта, но не очереди и задачи.</p>
+  </div>
+  <div class="settings-group">
     <h3>Проект</h3>
     <label for="repo">Репозиторий</label>
     <div class="input-group"><input id="repo" placeholder="Локальный путь"><button id="pick" aria-label="Выбрать репозиторий">Обзор</button></div>

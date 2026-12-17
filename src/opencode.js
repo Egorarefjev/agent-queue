@@ -1,4 +1,6 @@
 import { execute } from './process.js'
+import { inspectCompactions } from './compactions.js'
+import { diagnostic, recordJournal, toolJournal } from './journal.js'
 import { recordStep } from './telemetry.js'
 
 // Support the previous Windows launcher without enabling a shell for checks.
@@ -48,7 +50,10 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
       line(line) {
         if (!line.trim()) return
         const event = JSON.parse(line)
-        if (event.type === 'error') throw Error('OpenCode reported an error')
+        if (event.type === 'error') {
+          recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(event.error?.data?.message??event.error?.name??event.message??'OpenCode reported an error')})
+          throw Error('OpenCode reported an error')
+        }
         const part = event.part || {}
         const id = event.sessionID || part.sessionID
         if (id && !call.session) {
@@ -68,6 +73,7 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
           const key = 'tool:' + tool
           call.tools[key] = (call.tools[key] || 0) + 1
           call.lastTool = {name:tool,at}
+          toolJournal(call,part,task.work,at)
           call.lastEvent = {kind:'tool_use',at}
           persist()
         } else if (event.type === 'step_finish') {
@@ -86,9 +92,14 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
     if (code !== 0 || !call.session || !answer.trim()) throw Error('Incomplete OpenCode response')
     call.success = true
     return answer.trim()
+  } catch(error) {
+    if(!signal?.aborted && !call.journal?.some(e=>e.kind==='error')) recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(error.message)})
+    throw error
   } finally {
     call.finished = Date.now()
     call.ms = call.finished - call.started
     persist()
+    const compactions=await inspectCompactions({work:task.work,session:call.session,command,env,signal,invocation:opencodeInvocation})
+    if(compactions) { call.compactions=compactions;persist() }
   }
 }

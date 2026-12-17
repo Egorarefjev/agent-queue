@@ -66,6 +66,7 @@ test('a high-context fix starts fresh with task, plan, worktree status and faile
     return 'APPROVE'
   })
   assert.deepEqual(roles,['build','fix','review'])
+  assert.match(task.results[0].diagnostic,/specific failure/)
 })
 
 test('requested check fix below the threshold reuses the developer session',async t=>{

@@ -1,6 +1,7 @@
 import { git, snapshot } from './git.js'
 import { execute } from './process.js'
 import { opencode } from './opencode.js'
+import { diagnostic } from './journal.js'
 import { fixDecision } from './context.js'
 import { startPhase } from './telemetry.js'
 
@@ -34,9 +35,9 @@ export async function develop(ctx, agent = opencode) {
     const started = Date.now()
     const {code, output} = await execute(task.work, argv, {signal})
     const finished = Date.now()
-    task.results.push({kind, code, started, finished, ms:finished-started})
+    const safe = diagnostic(output,5000)
+    task.results.push({kind, code, started, finished, ms:finished-started, ...(code===0?{}:{diagnostic:safe.slice(-2000)})})
     save()
-    const safe = output.replace(/(authorization|password|token|secret|api[_-]?key)\s*[:=]\s*[^\r\n]+/gi, '$1=[redacted]')
     return code === 0 ? null : 'Exit ' + code + '\n' + safe
   }
   if (!task.setup) {
