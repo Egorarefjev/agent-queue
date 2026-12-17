@@ -1,0 +1,15 @@
+{
+  "name": "agent-queue",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dependency-aware task scheduling for coding agents",
+  "type": "module",
+  "license": "MIT",
+  "repository": "github:Egorarefjev/agent-queue",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
