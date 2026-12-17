@@ -180,6 +180,12 @@ function report(run, live) {
       const waiting = t.needs.filter(id=>!q.tasks.some(x=>x.id===id && x.state==='completed'))
       const state = !live && t.state==='running' ? 'Прервано' : labels[t.state]
       item(box,'p',[t.id,state,waiting.length ? 'Ждёт ' + waiting.join(', ') : '',t.phase,t.commit?.slice(0,8),t.error].filter(Boolean).join(' · '))
+      if (t.plan) {
+        const plan = item(box,'details')
+        plan.dataset.key = run.id+':'+i+':'+t.id+':plan'
+        item(plan,'summary','План реализации · ' + t.plan.length + ' символов')
+        item(plan,'p',t.plan)
+      }
       if (t.work) {
         const details = item(box,'details')
         details.dataset.key = run.id+':'+i+':'+t.id
