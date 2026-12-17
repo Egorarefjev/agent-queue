@@ -71,3 +71,29 @@ test('Windows launcher receives prompt and flags through cmd', {skip:process.pla
   const result = await opencode({task,run,role:'build',prompt:'hello & world',save(){}},['.\\\\mock.cmd'])
   assert.equal(result,'hello & world|run --format json --model mock --agent build')
 })
+
+test('continuous reasoning still publishes activity before the call ends',async()=>{
+  const task={work:process.cwd(),calls:[]}
+  const run={queues:[{tasks:[task]}],model:'mock'}
+  const script=`
+    const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'developer'}))
+    send('step_start',{})
+    let count=0
+    const timer=setInterval(()=>{
+      send('reasoning',{text:'thinking'})
+      if(++count===15){
+        clearInterval(timer)
+        send('text',{text:'done'})
+        send('step_finish',{tokens:{total:900}})
+      }
+    },200)
+  `
+  let notified=false
+  await opencode({task,run,role:'build',prompt:'hello',save(){
+    const c=task.calls[0]
+    if(c.lastEvent?.kind==='reasoning' && !c.finished) notified=true
+  }},[process.execPath,'-e',script,'--'])
+  assert.ok(notified)
+  assert.equal(task.calls[0].stepOpen,false)
+  assert.equal(task.calls[0].success,true)
+})

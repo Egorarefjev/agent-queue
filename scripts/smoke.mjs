@@ -41,6 +41,8 @@ async function smoke() {
       await wait(()=>document.querySelector('article'))
       byId('import-config').click()
       await wait(()=>byId('model').value==='test/model')
+      byId('contextLimit').value='262144'; byId('contextLimit').dispatchEvent(new Event('input'))
+      byId('fixContextThreshold').value='75'; byId('fixContextThreshold').dispatchEvent(new Event('input'))
       const work = byId('workDirectory')
       if (!work.value.endsWith('worktrees')) throw Error('Missing default worktree folder')
       work.value=byId('repo').value+'/custom-worktrees'; work.dispatchEvent(new Event('input'))
@@ -68,6 +70,8 @@ async function smoke() {
   assert.equal(data.queues[0].name,'Night')
   assert.deepEqual(data.queues[0].tasks,[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}])
   assert.equal(data.workDirectory,home+'/custom-worktrees')
+  assert.equal(data.contextLimit,'262144')
+  assert.equal(data.fixContextThreshold,'75')
   assert.equal(data.opencodeConfig,join(home,'opencode.json'))
   assert.equal(data.checks,'["npm","test"]\n["node","-e","console.log(\\"a b\\")"]')
   log('Draft imported, edited and saved')
@@ -77,6 +81,7 @@ async function smoke() {
   const restored = await window.webContents.executeJavaScript(`
     (async()=>{
       while(!document.querySelector('.task')) await new Promise(resolve=>setTimeout(resolve,25))
+      if(document.querySelector('#contextLimit').value!=='262144' || document.querySelector('#fixContextThreshold').value!=='75') throw Error('Context settings not restored')
       return {workDirectory:document.querySelector('#workDirectory').value, model:document.querySelector('#model').value, checks:document.querySelector('#checks').value,
         name:document.querySelector('.queue-heading input:not([type=checkbox])').value, tasks:document.querySelectorAll('.task').length, collapsed:document.querySelector('.queue-actions:not(.compact-actions)').parentElement.hidden}
     })()

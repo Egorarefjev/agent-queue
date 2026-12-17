@@ -1,6 +1,7 @@
 import { git, snapshot } from './git.js'
 import { execute } from './process.js'
 import { opencode } from './opencode.js'
+import { fixDecision } from './context.js'
 import { startPhase } from './telemetry.js'
 
 export async function develop(ctx, agent = opencode) {
@@ -14,8 +15,19 @@ export async function develop(ctx, agent = opencode) {
     save()
   }
   async function ask(role, prompt) {
+    const sessionDecision = role === 'fix' ? fixDecision(run,task) : undefined
+    if (sessionDecision?.fresh) {
+      // Keep the worktree and checks; only the conversation is replaced.
+      task.session = null
+      const changed = git(task.work,'status','--short','--untracked-files=all').slice(0,6000)
+      prompt = brief + plan + '\nContinue the existing implementation in this working copy. Do not start over. ' +
+        'Inspect the changed files before editing. Do not weaken tests.\nChanged files:\n' + changed +
+        '\nPrevious implementation summary:\n' + (task.summary || 'Not yet available') +
+        '\nCurrent diagnostic or requested next step:\n' + prompt +
+        '\nTo request a check reply only CHECK <index>. ' + JSON.stringify(menu) + '. Otherwise summarize your changes.'
+    }
     phase(role)
-    return agent({...ctx, role, prompt})
+    return agent({...ctx, role, prompt, sessionDecision})
   }
   async function check(argv, kind) {
     phase(kind)

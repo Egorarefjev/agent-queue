@@ -11,7 +11,7 @@ export function opencodeInvocation(args, windows = process.platform === 'win32')
   return {args:['cmd.exe','/d','/v:off','/s','/c',args.join(' ')],windowsVerbatimArguments:true}
 }
 
-export async function opencode({run, task, role, prompt, signal, save}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
+export async function opencode({run, task, role, prompt, signal, save, sessionDecision}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
   const write = role === 'build' || role === 'fix'
   const session = write && task.session
   const args = [...command, 'run', '--format', 'json', '--model', run.model,
@@ -29,8 +29,11 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
   if (config) env.OPENCODE_CONFIG = config
   if (run.opencodeData) env.XDG_DATA_HOME = run.opencodeData
   const call = {role, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
+  if (sessionDecision) call.sessionDecision = sessionDecision
   task.calls.push(call)
-  save()
+  let lastSavedAt = 0
+  function persist() { lastSavedAt = Date.now(); save() }
+  persist()
   let answer = ''
   try {
     const invocation = opencodeInvocation(args)
@@ -38,10 +41,9 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
       signal, input:prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
       activity() {
         const now = Date.now()
-        if (!call.lastOutputAt || now-call.lastOutputAt >= 2000) {
-          call.lastOutputAt = now
-          save()
-        }
+        call.lastOutputAt = now
+        // Track the notification clock separately from the activity clock.
+        if (now-lastSavedAt >= 2000) persist()
       },
       line(line) {
         if (!line.trim()) return
@@ -55,7 +57,7 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
           }
           call.session = id
           if (write) task.session = id
-          save()
+          persist()
         }
         if (id && id !== call.session) throw Error('Session changed')
         if (event.type === 'text') answer += part.text || ''
@@ -67,23 +69,26 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
           call.tools[key] = (call.tools[key] || 0) + 1
           call.lastTool = {name:tool,at}
           call.lastEvent = {kind:'tool_use',at}
-          save()
+          persist()
         } else if (event.type === 'step_finish') {
           if (++call.steps > 120) throw Error('Step limit exceeded')
+          call.stepOpen = false
           recordStep(call,part,at)
           call.lastEvent = {kind:'step_finish',at}
-          save()
+          persist()
         } else if (['step_start','text','reasoning'].includes(event.type)) {
           call.lastEvent = {kind:event.type,at}
-          if (event.type !== 'reasoning') save()
+          if (event.type === 'step_start') call.stepOpen = true
+          if (event.type !== 'reasoning' || at-lastSavedAt >= 2000) persist()
         }
       },
     })
     if (code !== 0 || !call.session || !answer.trim()) throw Error('Incomplete OpenCode response')
+    call.success = true
     return answer.trim()
   } finally {
     call.finished = Date.now()
     call.ms = call.finished - call.started
-    save()
+    persist()
   }
 }

@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','setup','checks','plan','chain','push']
+const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','setup','checks','plan','chain','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun
 const emptyTask = () => ({id:'',prompt:'',after:''})
@@ -16,6 +16,8 @@ function errorText(error) {
     .replace('Provide at least one check as an argument array','Добавьте хотя бы одну команду проверки в настройках.')
     .replace('Choose a repository, base branch and model','Укажите репозиторий, исходную ветку и модель.')
     .replace('Expected an absolute path for workDirectory','Укажите абсолютный путь к папке рабочих копий.')
+    .replace('Invalid context limit','Укажите целое положительное число токенов контекста.')
+    .replace('Invalid fix context threshold','Порог новой сессии должен быть от 0 до 100%.')
     .replace('Select queues','Выберите хотя бы одну очередь.')
     .replace('Expected tasks','В выбранной очереди нет задач.')
     .replace('Invalid or duplicate task ID','У задач должны быть уникальные непустые имена.')
@@ -223,9 +225,14 @@ function timeline(parent,t,active) {
     timed(item(entry,'span'),p.started,end)
   }
 }
-function callMetrics(parent,c,active) {
+function callMetrics(parent,c,active,ordinal,contextLimit) {
   const head=item(parent,'div');head.className='call-heading'
-  item(head,'strong',phaseLabel(c.role))
+  item(head,'strong',phaseLabel(c.role) + (ordinal ? ' #' + ordinal : ''))
+  if(c.sessionDecision) {
+    const d=c.sessionDecision
+    const reason={threshold:'достигнут порог',below_threshold:'ниже порога',unknown:'нет надёжной оценки',disabled:'адаптация отключена',no_session:'нет предыдущей сессии'}[d.reason]
+    item(head,'small',(d.fresh?'Новая сессия':'Продолжение сессии')+' · '+reason+(Number.isFinite(d.percent)?' · ~'+d.percent.toFixed(1)+'% / порог '+d.threshold+'%':''))
+  }
   timed(item(head,'span'),c.started,c.finished??(Number.isFinite(c.ms)?c.started+c.ms:active?undefined:c.lastOutputAt??c.started))
   item(head,'small','Шагов: '+(c.steps??0))
   if(c.lastTool) item(head,'small','Последний инструмент: '+c.lastTool.name)
@@ -248,7 +255,9 @@ function callMetrics(parent,c,active) {
       const col=item(chart,'div');col.className='chart-column';col.title='Шаг '+s.step+' · '+number(s.output)+' токенов'
       const bar=item(col,'div');bar.style.height=(100*(s.output??0)/max)+'%'
     }
-    item(parent,'small','Последний завершённый шаг. Это не заполненность контекста.')
+    if(Number.isFinite(contextLimit) && contextLimit>0 && Number.isFinite(sample.total) && sample.total>0 && sample.total<=contextLimit) {
+      item(parent,'small','Оценка контекста последнего завершённого шага: ~'+(sample.total/contextLimit*100).toFixed(1)+'% ('+number(sample.total)+' / '+number(contextLimit)+'). Не показание KV-кэша.')
+    } else item(parent,'small','Последний завершённый шаг. Заполненность контекста неизвестна.')
   }
   item(parent,'small','Накопленные токены: '+JSON.stringify(c.tokens??{})+' · '+JSON.stringify(c.tools??{}))
 }
@@ -291,7 +300,7 @@ function report(run, live) {
       if(active) {
         timeline(task,t,true)
         const c=t.calls?.at(-1)
-        if(c && !c.finished && c.ms===undefined) callMetrics(task,c,true)
+        if(c && !c.finished && c.ms===undefined) callMetrics(task,c,true,t.calls.filter(x=>x.role===c.role).length,run.contextLimit)
       }
       if(t.plan) {
         const plan=item(task,'details');plan.dataset.key=run.id+':'+i+':'+t.id+':plan'
@@ -305,7 +314,7 @@ function report(run, live) {
         if(!active) timeline(details,t,false)
         for(const c of t.calls) {
           if(active && c===t.calls.at(-1) && !c.finished && c.ms===undefined) continue
-          callMetrics(item(details,'div'),c,false)
+          callMetrics(item(details,'div'),c,false,t.calls.slice(0,t.calls.indexOf(c)+1).filter(x=>x.role===c.role).length,run.contextLimit)
         }
         for(const r of t.results) item(details,'p',phaseLabel(r.kind)+' · '+duration(r.ms)+' · код '+r.code)
       }

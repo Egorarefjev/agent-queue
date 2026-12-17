@@ -35,3 +35,64 @@ test('the full plan is saved and passed to the developer without truncation', as
   assert.deepEqual(roles,['plan','build','review'])
   assert.equal(task.plan,completePlan)
 })
+
+test('a high-context fix starts fresh with task, plan, worktree status and failed check',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-fix-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'Original task constraint',plan:'Original plan constraint',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+  const run={plan:true,contextLimit:1000,fixContextThreshold:70,setup:[],checks:[[process.execPath,'-e','if(require("node:fs").readFileSync("result.txt","utf8")!=="good"){console.error("specific failure");process.exit(1)}']]}
+  const roles=[]
+  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,sessionDecision})=>{
+    roles.push(role)
+    if(role==='build'){
+      task.session='original'
+      task.calls.push({session:'original',role,success:true,samples:[{total:900}]})
+      fs.writeFileSync(join(work,'result.txt'),'bad')
+      return 'Previous build summary'
+    }
+    if(role==='fix'){
+      assert.equal(task.session,null)
+      assert.equal(sessionDecision.fresh,true)
+      for(const part of ['Original task constraint','Original plan constraint','result.txt','Previous build summary','specific failure','CHECK <index>']) assert.ok(prompt.includes(part),part)
+      assert.equal(fs.readFileSync(join(work,'result.txt'),'utf8'),'bad')
+      task.session='new'
+      fs.writeFileSync(join(work,'result.txt'),'good')
+      return 'Fixed'
+    }
+    return 'APPROVE'
+  })
+  assert.deepEqual(roles,['build','fix','review'])
+})
+
+test('requested check fix below the threshold reuses the developer session',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-reuse-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'Original task',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+  const run={contextLimit:1000,setup:[],checks:[[process.execPath,'-e','process.exit(0)']]}
+  const roles=[]
+  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,sessionDecision})=>{
+    roles.push(role)
+    if(role==='build'){
+      task.session='original'
+      task.calls.push({session:'original',role,success:true,samples:[{total:300}]})
+      fs.writeFileSync(join(work,'result.txt'),'good')
+      return 'CHECK 0'
+    }
+    if(role==='fix'){
+      assert.equal(task.session,'original')
+      assert.equal(sessionDecision.fresh,false)
+      assert.equal(prompt,'Check passed\nContinue the same task.')
+      return 'Done'
+    }
+    return 'APPROVE'
+  })
+  assert.deepEqual(roles,['build','fix','review'])
+})
