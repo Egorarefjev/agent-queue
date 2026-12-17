@@ -17,7 +17,7 @@ function fixture(t) {
   git(repo,'commit','--allow-empty','-m','base')
   git(root,'init','--bare','origin')
   git(repo,'remote','add','origin',join(root,'origin'))
-  const run = prepare({repo,base:'dev',push:true,model:'fake',checks:[[process.execPath,'-e','process.exit(0)']],
+  const run = prepare({repo,base:'dev',push:true,model:'fake',workDirectory:join(root,'work'),checks:[[process.execPath,'-e','process.exit(0)']],
     queues:[{name:'first',tasks:[{id:'a',prompt:'A'},{id:'b',prompt:'B',needs:['a']},{id:'c',prompt:'C'}]}]})
   const file = join(root,run.id + '.json')
   save(file,run)

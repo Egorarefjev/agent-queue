@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','model','opencodeExecutable','opencodeConfig','opencodeData','setup','checks','plan','chain','push']
+const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','setup','checks','plan','chain','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun
 const emptyTask = () => ({id:'',prompt:'',after:''})
@@ -15,6 +15,7 @@ function errorText(error) {
   return String(error?.message ?? error).replace(/^Error invoking remote method 'queue': Error: /,'')
     .replace('Provide at least one check as an argument array','Добавьте хотя бы одну команду проверки в настройках.')
     .replace('Choose a repository, base branch and model','Укажите репозиторий, исходную ветку и модель.')
+    .replace('Expected an absolute path for workDirectory','Укажите абсолютный путь к папке рабочих копий.')
     .replace('Select queues','Выберите хотя бы одну очередь.')
     .replace('Expected tasks','В выбранной очереди нет задач.')
     .replace('Invalid or duplicate task ID','У задач должны быть уникальные непустые имена.')
@@ -252,6 +253,10 @@ $('pick').onclick = async () => {
   const path = await call('pick')
   if (path) { $('repo').value = path; changed() }
 }
+$('pick-work').onclick = async () => {
+  const path = await call('pick')
+  if (path) { $('workDirectory').value = path; changed() }
+}
 $('import-config').onclick = async () => {
   try {
     const settings = await call('import-config')
@@ -276,13 +281,14 @@ $('start').onclick = async () => {
   try { await launch('start',selected()) } catch(error) { showError(error) }
 }
 for (const key of fields) $(key).addEventListener('input',changed)
-call('load').then(data=>{
+call('load').then(async data=>{
   if (data) {
     queues = Array.isArray(data.queues) ? data.queues : []
     for (const key of fields) {
       if (data[key]!==undefined) $(key)[$(key).type==='checkbox'?'checked':'value'] = data[key]
     }
   } else queues = [{name:'',selected:true,tasks:[emptyTask()]}]
+  if (!$('workDirectory').value.trim()) $('workDirectory').value = await call('default-work-directory')
   loaded = true
   $('start').disabled = false
   $('save-status').textContent = data ? 'Настройки восстановлены' : 'Автосохранение включено'
