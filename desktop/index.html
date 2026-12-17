@@ -1,28 +1,57 @@
 <!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
 <title>Agent Queue</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="ui.js"></script>
 </head><body>
-<header><strong>Agent Queue</strong><span id="state">Готов к работе</span>
-<button id="history">История</button></header>
+<header class="topbar">
+  <strong>Agent Queue</strong>
+  <nav aria-label="Разделы"><button id="editor-tab" aria-pressed="true">Очереди</button><button id="history" aria-pressed="false">Запуски</button></nav>
+  <span id="state" role="status">Готов к работе</span>
+</header>
+<div class="layout">
+<aside id="settings">
+  <div class="section-heading"><h2>Настройки</h2><button id="import-config">Импорт JSON</button></div>
+  <div class="settings-group">
+    <h3>Проект</h3>
+    <label for="repo">Репозиторий</label>
+    <div class="input-group"><input id="repo" placeholder="Локальный путь"><button id="pick" aria-label="Выбрать репозиторий">Обзор</button></div>
+    <label>Исходная ветка<input id="base" value="dev"></label>
+    <label for="workDirectory">Папка рабочих копий</label>
+    <div class="input-group"><input id="workDirectory" placeholder="worktrees рядом с Agent Queue"><button id="pick-work" aria-label="Выбрать папку рабочих копий">Обзор</button></div>
+    <p class="hint">Для новых запусков. Существующие рабочие копии не перемещаются.</p>
+  </div>
+  <div class="settings-group">
+    <h3>OpenCode</h3>
+    <label>Модель<input id="model" placeholder="provider/model"></label>
+    <label>Исполняемый файл или .cmd<input id="opencodeExecutable" placeholder="opencode из PATH"></label>
+    <label>Конфигурация<input id="opencodeConfig" placeholder="Путь к opencode.json"></label>
+    <label>Папка данных<input id="opencodeData" placeholder="XDG_DATA_HOME"></label>
+  </div>
+  <div class="settings-group">
+    <h3>Проверки</h3>
+    <label>Подготовка рабочей копии<textarea id="setup" rows="2" placeholder="npm ci"></textarea></label>
+    <label>Команды проверок<textarea id="checks" rows="5">node --test</textarea></label>
+    <p id="checks-hint" class="hint">Одна команда или JSON-массив аргументов на строку.</p>
+    <button id="npm-checks">Подставить npm-проверки</button>
+    <label class="checkbox"><input type="checkbox" id="plan"> Планировать перед разработкой</label>
+    <label class="checkbox"><input type="checkbox" id="push"> Отправлять коммиты в ветки queue/*</label>
+  </div>
+  <div class="save-panel"><span id="save-status" role="status">Загрузка настроек…</span><button id="save">Сохранить</button></div>
+</aside>
 <main>
-<div id="error" role="alert"></div>
-<details open id="settings"><summary>Проект и исполнитель</summary>
-<label>Репозиторий</label><div class="row"><input id="repo" placeholder="Локальный путь"><button id="pick">Выбрать папку</button></div>
-<div class="row"><label>Исходная ветка<input id="base" value="dev"></label>
-<label>Модель OpenCode<input id="model" placeholder="provider/model"></label></div>
-<label>Проверки · одна команда на строку<textarea id="checks" rows="2">node --test</textarea></label>
-<label>Подготовка рабочей копии · необязательно<input id="setup" placeholder="Команда для установки зависимостей"></label>
-<label><input type="checkbox" id="plan"> Планировать перед разработкой</label>
-<label><input type="checkbox" id="push"> Отправлять коммиты в origin только в ветки queue/*</label>
-<small>Только для доверенного кода. Команды запускаются на этом компьютере.</small>
-</details>
-<div class="row"><h2>Очереди</h2><button id="add">+ Очередь</button></div>
-<div id="queues"></div>
-<label><input type="checkbox" id="chain"> Начинать каждую очередь от результата предыдущей</label>
-<div class="row"><button id="save">Сохранить</button><button class="primary" id="start">Запустить выбранные</button></div>
-<section id="monitor"></section>
-</main></body></html>
+  <div id="error" role="alert" hidden></div>
+  <div id="editor">
+    <div class="section-heading"><div><h1>Очереди задач</h1><p id="queue-count" class="hint"></p></div><button id="add">+ Очередь</button></div>
+    <div id="queues"></div>
+  </div>
+  <section id="monitor" hidden></section>
+  <div class="run-bar">
+    <label class="checkbox"><input type="checkbox" id="chain"> Связать очереди последовательно</label>
+    <button class="primary" id="start" disabled>Запустить выбранные</button>
+  </div>
+</main>
+</div></body></html>

@@ -12,6 +12,8 @@ export function save(file, value) {
 
 export const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 
+export const defaultWorkDirectory = path.resolve(import.meta.dirname,'../worktrees')
+
 export function prepare(config) {
   const { repo, base, queues, model, checks, push = false, chain = false } = config
   if (!path.isAbsolute(repo) || !base || base.startsWith('-') || !model?.trim()) {
@@ -22,9 +24,18 @@ export function prepare(config) {
     throw Error('Provide at least one check as an argument array')
   }
   if (!Array.isArray(queues) || !queues.length) throw Error('Select queues')
+  const opencodeOptions = {}
+  for (const key of ['opencodeExecutable','opencodeConfig','opencodeData']) {
+    const value = config[key]?.trim()
+    if (!value) continue
+    if (!path.isAbsolute(value)) throw Error('Expected an absolute path for ' + key)
+    opencodeOptions[key] = value
+  }
+  const workDirectory = config.workDirectory?.trim() || defaultWorkDirectory
+  if (!path.isAbsolute(workDirectory)) throw Error('Expected an absolute path for workDirectory')
   const id = randomUUID()
   return {
-    id, repo, base, model, checks, push: push === true, chain: chain === true,
+    id, repo, base, model, checks, ...opencodeOptions, workDirectory, push: push === true, chain: chain === true,
     plan: config.plan === true, setup: config.setup ?? [],
     queues: queues.map(({name, tasks}, i) => {
       const run = createRun(tasks)

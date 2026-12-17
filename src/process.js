@@ -8,7 +8,7 @@ export function environment() {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => keys.includes(k.toUpperCase())))
 }
 
-export async function execute(cwd, [bin, ...args], { signal, line, env = {}, input, idle = 900000 } = {}) {
+export async function execute(cwd, [bin, ...args], { signal, line, env = {}, input, idle = 900000, windowsVerbatimArguments = false } = {}) {
   signal?.throwIfAborted()
   // npm is commonly a .cmd shim on Windows. Use npm's JS entrypoint instead of a shell.
   if (windows && bin === 'npm' && process.env.npm_execpath?.endsWith('npm-cli.js')) {
@@ -16,7 +16,7 @@ export async function execute(cwd, [bin, ...args], { signal, line, env = {}, inp
     bin = 'node'
   }
   const child = spawn(bin, args, {
-    cwd, detached: !windows, windowsHide: true, env: {...environment(), ...env},
+    cwd, detached: !windows, windowsHide: true, windowsVerbatimArguments, env: {...environment(), ...env},
   })
   let output = '', failure, timer
   function stop(reason) {
