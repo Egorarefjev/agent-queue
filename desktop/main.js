@@ -29,38 +29,39 @@ async function start(id, retry) {
   } while (true)
 }
 
-await app.whenReady()
-fs.mkdirSync(root,{recursive:true})
-window = new BrowserWindow({
-  width:1120, height:800, minWidth:820, minHeight:620,
-  webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false},
+export const ready = app.whenReady().then(async () => {
+  fs.mkdirSync(root,{recursive:true})
+  window = new BrowserWindow({
+    width:1120, height:800, minWidth:820, minHeight:620,
+    webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false},
+  })
+  window.webContents.setWindowOpenHandler(() => ({action:'deny'}))
+  window.webContents.on('will-navigate', e => e.preventDefault())
+  window.on('close', e => {
+    if (active) {
+      e.preventDefault()
+      dialog.showErrorBox('Agent Queue','Pause the run before closing.')
+    }
+  })
+  ipcMain.handle('queue',async (event, action, data) => {
+    if (event.senderFrame !== window.webContents.mainFrame) throw Error('Unexpected frame')
+    if (action === 'pick') return (await dialog.showOpenDialog({properties:['openDirectory']})).filePaths[0]
+    if (action === 'load') return fs.existsSync(draft) ? read(draft) : null
+    if (action === 'save') return save(draft,data)
+    if (action === 'history') return fs.readdirSync(root).filter(x=>/^[a-f0-9-]{36}\.json$/.test(x))
+      .sort((a,b)=>fs.statSync(join(root,b)).mtimeMs-fs.statSync(join(root,a)).mtimeMs)
+      .map(x=>read(join(root,x)))
+    if (action === 'pause' || action === 'skip') {
+      if (active?.id === data.id) active.controller.abort(action)
+      return
+    }
+    if (action === 'start') {
+      if (active) throw Error('A run is already active')
+      const run = prepare(data)
+      save(file(run.id),run)
+      return start(run.id)
+    }
+    if (action === 'resume') return start(data.id,data.retry)
+  })
+  await window.loadFile(join(import.meta.dirname,'index.html'))
 })
-window.webContents.setWindowOpenHandler(() => ({action:'deny'}))
-window.webContents.on('will-navigate', e => e.preventDefault())
-window.on('close', e => {
-  if (active) {
-    e.preventDefault()
-    dialog.showErrorBox('Agent Queue','Pause the run before closing.')
-  }
-})
-ipcMain.handle('queue',async (event, action, data) => {
-  if (event.senderFrame !== window.webContents.mainFrame) throw Error('Unexpected frame')
-  if (action === 'pick') return (await dialog.showOpenDialog({properties:['openDirectory']})).filePaths[0]
-  if (action === 'load') return fs.existsSync(draft) ? read(draft) : null
-  if (action === 'save') return save(draft,data)
-  if (action === 'history') return fs.readdirSync(root).filter(x=>/^[a-f0-9-]{36}\.json$/.test(x))
-    .sort((a,b)=>fs.statSync(join(root,b)).mtimeMs-fs.statSync(join(root,a)).mtimeMs)
-    .map(x=>read(join(root,x)))
-  if (action === 'pause' || action === 'skip') {
-    if (active?.id === data.id) active.controller.abort(action)
-    return
-  }
-  if (action === 'start') {
-    if (active) throw Error('A run is already active')
-    const run = prepare(data)
-    save(file(run.id),run)
-    return start(run.id)
-  }
-  if (action === 'resume') return start(data.id,data.retry)
-})
-await window.loadFile(join(import.meta.dirname,'index.html'))
