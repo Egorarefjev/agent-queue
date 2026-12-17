@@ -9,20 +9,23 @@ function log(message) {
   const file = process.env.AGENT_QUEUE_SMOKE_LOG
   if (file) appendFileSync(file,String(message)+'\n')
 }
-log('Electron smoke script started')
-const home = mkdtempSync(join(tmpdir(),'queue-ui-'))
-process.env.HOME = home
-if (process.platform==='win32') process.env.USERPROFILE = home
-const first = join(home,'001.md'), second = join(home,'002.md'), config = join(home,'config.json')
-writeFileSync(first,'depends: already-done\nFirst task')
-writeFileSync(second,'depends: 001\nSecond task')
-writeFileSync(config,JSON.stringify({repo:home,base:'dev',model:'test/model',
-  cli:join(home,'opencode.cmd'),env:{OPENCODE_CONFIG:join(home,'opencode.json')},
-  setup:[['npm','ci']],checks:[['npm','test'],['node','-e','console.log("a b")']]}))
-dialog.showOpenDialog = async (_,options)=>({canceled:false,filePaths:options.filters[0].extensions.includes('json')?[config]:[second,first]})
 setTimeout(() => { log('Timed out waiting for the UI'); app.exit(1) }, 30000)
 
 async function smoke() {
+  log('Electron smoke script started')
+  await app.whenReady()
+  log('Electron ready')
+  const home = mkdtempSync(join(tmpdir(),'queue-ui-'))
+  process.env.HOME = home
+  if (process.platform==='win32') process.env.USERPROFILE = home
+  const first = join(home,'001.md'), second = join(home,'002.md'), config = join(home,'config.json')
+  writeFileSync(first,'depends: already-done\nFirst task')
+  writeFileSync(second,'depends: 001\nSecond task')
+  writeFileSync(config,JSON.stringify({repo:home,base:'dev',model:'test/model',
+    cli:join(home,'opencode.cmd'),env:{OPENCODE_CONFIG:join(home,'opencode.json')},
+    setup:[['npm','ci']],checks:[['npm','test'],['node','-e','console.log("a b")']]}))
+  log('Fixture created')
+  dialog.showOpenDialog = async (_,options)=>({canceled:false,filePaths:options.filters[0].extensions.includes('json')?[config]:[second,first]})
   app.on('web-contents-created', (_, contents) => {
     contents.on('console-message', (_, details) => log(details.message))
     contents.on('preload-error', (_, path, error) => log(path+': '+error))
