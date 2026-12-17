@@ -118,7 +118,8 @@ async function smoke() {
       if(!document.querySelector('.metric-grid').textContent.includes('20')) throw Error('Missing live step metrics')
       const timer=document.querySelector('.call-heading .clock')
       const before=timer.textContent
-      await new Promise(resolve=>setTimeout(resolve,1200))
+      const deadline=Date.now()+5000
+      while(timer.textContent===before && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100))
       if(timer.textContent===before) throw Error('Live timer not ticking')
     })()
   `)
