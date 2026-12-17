@@ -160,3 +160,38 @@ test('repeating identical failed work stops and preserves the actual issue',asyn
   assert.match(task.lastIssue.message,/current failure/)
   assert.equal(fs.readFileSync(join(work,'result.txt'),'utf8'),'bad')
 })
+
+test('review reports with a final verdict, clarification and stopped review retries',async t=>{
+  const scenarios=[
+    {name:'report approval',answers:['No blocking issues. Optional: more coverage.\n\nAPPROVE'],roles:['build','review'],verdicts:['APPROVE']},
+    {name:'clarified approval',answers:['Looks good.','APPROVE'],roles:['build','review','review'],verdicts:['INVALID','APPROVE']},
+    {name:'ambiguous twice',answers:['Looks good.','No problems.'],roles:['build','review','review'],verdicts:['INVALID','INVALID'],failed:true},
+    {name:'review retry',answers:['Verified existing work.\nAPPROVE'],roles:['review'],verdicts:['APPROVE'],verifyExisting:true},
+    {name:'blocking findings',answers:['Repair edge case.\nCHANGES_REQUIRED','Fixed.\nAPPROVE'],roles:['build','review','fix','review'],verdicts:['CHANGES_REQUIRED','APPROVE']},
+  ]
+  for(const scenario of scenarios) await t.test(scenario.name,async sub=>{
+    const work=fs.mkdtempSync(join(tmpdir(),'queue-review-'))
+    sub.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+    git(work,'init','-b','dev')
+    git(work,'config','user.name','Test')
+    git(work,'config','user.email','test@example.org')
+    git(work,'commit','--allow-empty','-m','base')
+    const task={work,id:'a',prompt:'Review task',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+    const run={setup:[],checks:[[process.execPath,'-e','process.exit(0)']]}
+    const roles=[],answers=[...scenario.answers]
+    if(scenario.verifyExisting) fs.writeFileSync(join(work,'change.txt'),'existing')
+    const result=develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){},verifyExisting:scenario.verifyExisting},async ({role,prompt})=>{
+      roles.push(role)
+      if(role==='review') return answers.shift()
+      if(role==='fix')assert.match(prompt,/Repair edge case/)
+      fs.writeFileSync(join(work,'change.txt'),role)
+      return 'Done'
+    })
+    if(scenario.failed) await assert.rejects(result,/Ambiguous review verdict/)
+    else await result
+    assert.deepEqual(roles,scenario.roles)
+    assert.deepEqual(task.reviews.map(r=>r.verdict),scenario.verdicts)
+    if(scenario.verifyExisting) assert.equal(fs.readFileSync(join(work,'change.txt'),'utf8'),'existing')
+    if(scenario.name==='report approval')assert.match(task.reviews[0].notes,/Optional: more coverage/)
+  })
+})

@@ -30,6 +30,7 @@ function errorText(error) {
     .replace('Deferred','Задача отложена')
     .replace('No progress or repeated changes','Исправление не изменило результат — повторять одну и ту же попытку бессмысленно.')
     .replace('Fix budget exhausted','Лимит попыток исправления исчерпан.')
+    .replace('Ambiguous review verdict','Ревьюер дважды не предоставил однозначный вердикт.')
     .replace('Error excerpts:','Фрагменты ошибок:')
     .replace('Output tail:','Конец вывода:')
     .replace('additional diagnostic lines omitted','часть диагностических строк пропущена')
@@ -286,7 +287,7 @@ function stageList(parent,run,t,live) {
 }
 function lastFailure(run,t) {
   const result=t.results?.findLast(r=>r.code!==0)
-  if(t.lastIssue&&(!t.error||['No progress or repeated changes','Fix budget exhausted'].includes(t.error))) return {title:t.error?errorText(t.error):phaseLabel(t.lastIssue.phase),detail:t.lastIssue.message}
+  if(t.lastIssue&&(!t.error||['No progress or repeated changes','Fix budget exhausted','Ambiguous review verdict'].includes(t.error))) return {title:t.error?errorText(t.error):phaseLabel(t.lastIssue.phase),detail:t.lastIssue.message}
   if(t.error&&t.state==='needs_attention') return {title:errorText(t.error),command:result?commandLabel(run,result.kind)+' · код '+result.code:'',detail:result?.diagnostic??''}
   return result?{title:commandLabel(run,result.kind)+' · код '+result.code,detail:result.diagnostic??'Подробности не сохранены предыдущей версией.'}:null
 }
@@ -369,6 +370,15 @@ function taskJournal(parent,t,key,run) {
   details.addEventListener('toggle',render)
 }
 function taskDetails(parent,run,t,key,live) {
+  if(t.reviews?.length) {
+    const d=item(parent,'details');d.dataset.key=key+':review'
+    const verdicts={APPROVE:'Одобрено',CHANGES_REQUIRED:'Требуются исправления',INVALID:'Неоднозначный ответ'}
+    item(d,'summary','Ревью · '+verdicts[t.reviews.at(-1).verdict])
+    for(const review of t.reviews) {
+      item(d,'strong',verdicts[review.verdict])
+      if(review.notes) item(d,'p',review.notes)
+    }
+  }
   taskJournal(parent,t,key+':journal',run)
   if(t.plan) {const d=item(parent,'details');d.dataset.key=key+':plan';item(d,'summary','План реализации · '+number(t.plan.length)+' символов');item(d,'div',t.plan).className='plan-text';if(t.plan.length===3000) item(d,'small','В старых версиях план мог обрезаться до 3000 символов. Новый запуск сохранит полный план.')}
   if(t.calls?.length||t.results?.length||t.work) {
@@ -472,6 +482,8 @@ function report(run,live) {
       if(t!==current) {taskDetails(row,run,t,run.id+':'+q.branch+':'+t.id,live);retryControls(row,run,q,t,i,live)}
     }
   })
+  if(run.reportPath) item(box,'p','Итоговый отчёт: '+run.reportPath)
+  if(run.reportError) item(box,'p','Не удалось записать итоговый отчёт: '+run.reportError).className='error-text'
   const info=item(box,'details');info.dataset.key=run.id+':run-info';item(info,'summary','Информация о запуске');item(info,'p','Репозиторий: '+run.repo+'\nID: '+run.id+'\nВетки: '+run.queues.map(q=>q.branch).join(', '))
   if(!live&&!busy&&run.queues.some(q=>q.pushError||q.tasks.some(t=>t.state==='running'||(t.state==='pending'&&(t.needs??[]).every(id=>q.tasks.some(x=>x.id===id&&x.state==='completed')))))) {
     const footer=item(box,'div');footer.className='run-actions'

@@ -57,7 +57,7 @@ The queue number starts at 1. Run `npm test` to exercise the scheduler, mock age
 
 ## What happens during a run
 
-One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. Fixes reuse the developer session. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
+One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. Fixes reuse the developer session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retrying a review-loop failure re-verifies existing work before editing it. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
 
 Use **Отложить текущую** to defer a task and continue independent work. Dependents wait until a successful retry. Pause stops the current worker. Choose **История** and **Продолжить запуск** after a pause or interruption. Use **Повторить** for failed or deferred tasks. After a hard crash, ensure no orphaned worker is still writing before resuming.
 
@@ -77,6 +77,8 @@ Only one runner can own a local state directory. Stop older versions before upgr
 этот запуск.
 
 При ошибке проверки сохраняются ограниченные фрагменты диагностических строк и конец вывода, а не только последние символы журнала. Эти же данные получает исправляющая сессия. При повторении неизменённого дерева после неудачной проверки очередь останавливает задачу, сохраняя рабочую копию.
+
+После каждой завершённой, отложенной или остановленной задачи обновляется локальный Markdown-отчёт `.agent-queue/reports/<ID запуска>.md`: результаты, проверки, вердикты и замечания ревьюера по задачам. Он не попадает в рабочий репозиторий; отдельный файл сохраняется при удалении записи истории. Старые ревью без сохранённого текста нельзя восстановить.
 
 В отчёте отдельно показаны токены за последний шаг и за весь вызов, число
 известных сессий, подтверждённые сжатия, журнал действий и ошибок. Накопленные
