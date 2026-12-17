@@ -1,13 +1,66 @@
 # Agent Queue
 
-Agent Queue schedules development tasks with dependencies. This first milestone contains the in-memory scheduler only. It does not yet run agents, change Git branches or save work.
+Run development tasks in dependency order with OpenCode. Save several queues, select a batch for later, and keep working on unrelated tasks when a check fails. The runner is local. Your chosen model may be remote.
 
-## Run the tests
+**Early preview for trusted repositories.** Use a disposable clone first. Git worktrees isolate edits, not processes. Repository setup, checks, Git configuration, skills and OpenCode plugins can execute code with your account's permissions. Inspect them before use. Keep credentials and sensitive data out of prompts, diffs, logs and configuration. Diagnostics and changes can reach the configured model. Filename filters and redaction are incomplete.
 
-Use Node.js 24 or newer on Windows or Linux. Run `npm test` from the repository root. No dependency installation is needed.
+## Start
 
-## How skipping works
+Install Node.js 24, Git with a configured commit identity and the native OpenCode CLI. Configure your provider in OpenCode first. Verify that your model appears in `opencode models`. Use a native executable on PATH or set `AGENT_QUEUE_OPENCODE` to its absolute path. Shell wrappers such as .cmd are not executed directly.
 
-Suppose a dashboard needs an API change and a search task is independent. If the API task fails or you skip it, search can start. The dashboard waits until you retry and complete the API task.
+From the Agent Queue checkout on Windows or Linux, install the optional desktop shell and start it.
 
-The scheduler selects the first eligible task in the original order. Only one task can run at once. If unfinished tasks remain but none can start, the run needs attention.
+```sh
+npm install --no-save electron@42
+npm start
+```
+
+The desktop interface is currently in Russian. The CLI has no package dependencies.
+
+1. Choose a repository and an existing **local** base branch. Update that branch yourself before starting if needed.
+2. Enter the full provider/model ID and verification commands. Each task gets a fresh worktree. Add a setup command if dependencies must be installed. Commands use one argument per whitespace-separated word. For spaces or quoting use a JSON array on a line, e.g. `["node","--test","test/example file.js"]`. No shell expansion.
+3. Name a queue and add tasks with unique names. In the dependency field enter earlier task names separated by commas. Use **Сохранить** to save the draft. Only checked queues start.
+4. Select **Начинать каждую очередь от результата предыдущей** to chain queues. Otherwise each starts from the selected branch. Push is off by default. When enabled the runner pushes each verified commit only to its own new `queue/*` branch on origin. No automatic PR, merge or release.
+5. Click **Запустить выбранные**. During a run you can edit the next draft. The current run keeps a separate snapshot.
+
+## CLI
+
+Save a private configuration outside the checkout. Replace the repository path, branch, model and check commands with your own.
+
+```json
+{
+  "repo": "<absolute repository path>",
+  "base": "dev",
+  "model": "provider/model",
+  "push": false,
+  "chain": false,
+  "plan": false,
+  "setup": [],
+  "checks": [["node", "--test"]],
+  "queues": [{
+    "name": "Search",
+    "tasks": [
+      {"id":"filter","prompt":"Add a name filter and test empty input."},
+      {"id":"sort","needs":["filter"],"prompt":"Keep filtered results sorted by name."}
+    ]
+  }]
+}
+```
+
+```sh
+npm run queue -- run config.json
+npm run queue -- resume RUN_ID
+npm run queue -- retry RUN_ID 1 filter
+```
+
+The queue number starts at 1. Run `npm test` to exercise the scheduler, mock agent and temporary Git repositories without a model.
+
+## What happens during a run
+
+One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. Fixes reuse the developer session. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
+
+Use **Отложить текущую** to defer a task and continue independent work. Dependents wait until a successful retry. Pause stops the current worker. Choose **История** and **Продолжить запуск** after a pause or interruption. Use **Повторить** for failed or deferred tasks. After a hard crash, ensure no orphaned worker is still writing before resuming.
+
+When the branch has advanced, retry copies pending changes to a new worktree using a three-way patch. On conflict, inspect both paths in the report. Resolve the edits in the original worktree and retry. Never move or delete an active worktree. Worktrees are retained for inspection and can occupy substantial disk space. Clean up completed copies with Git worktree commands only after checking the queue branch.
+
+Drafts, task text, summaries, run state and reports are private local files in `.agent-queue` under your home directory. Protect that directory. The runner does not migrate previous orchestrator sessions.

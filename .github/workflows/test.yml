@@ -16,7 +16,7 @@ jobs:
       - run: npm test
       - run: node --check desktop/main.js && node --check desktop/preload.cjs && node --check desktop/ui.js && node --check src/cli.js
   desktop:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
