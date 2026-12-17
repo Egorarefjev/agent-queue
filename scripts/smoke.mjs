@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 process.env.HOME = mkdtempSync(join(tmpdir(),'queue-ui-'))
 setTimeout(() => app.exit(1), 30000)
-try {
+async function smoke() {
   app.on('web-contents-created', (_, contents) => {
     contents.on('console-message', (_, details) => console.log(details.message))
     contents.on('preload-error', (_, path, error) => console.error(path,error))
@@ -33,7 +33,9 @@ try {
   `)
   assert.deepEqual(counts,[2,1])
   app.exit(0)
-} catch (error) {
+}
+
+smoke().catch(error => {
   console.error(error)
   app.exit(1)
-}
+})
