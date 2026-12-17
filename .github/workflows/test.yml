@@ -9,8 +9,19 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - run: node --test
+      - run: npm test
+      - run: node --check desktop/main.js && node --check desktop/preload.cjs && node --check desktop/ui.js && node --check src/cli.js
+  desktop:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --no-save --no-audit --no-fund electron@42
+      - run: xvfb-run -a ./node_modules/.bin/electron scripts/smoke.mjs

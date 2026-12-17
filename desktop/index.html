@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+<title>Agent Queue</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="ui.js"></script>
+</head><body>
+<header><strong>Agent Queue</strong><span id="state">Готов к работе</span>
+<button id="history">История</button></header>
+<main>
+<div id="error" role="alert"></div>
+<details open id="settings"><summary>Проект и исполнитель</summary>
+<label>Репозиторий</label><div class="row"><input id="repo" placeholder="Локальный путь"><button id="pick">Выбрать папку</button></div>
+<div class="row"><label>Исходная ветка<input id="base" value="dev"></label>
+<label>Модель OpenCode<input id="model" placeholder="provider/model"></label></div>
+<label>Проверки · одна команда на строку<textarea id="checks" rows="2">node --test</textarea></label>
+<label>Подготовка рабочей копии · необязательно<input id="setup" placeholder="Команда для установки зависимостей"></label>
+<label><input type="checkbox" id="plan"> Планировать перед разработкой</label>
+<label><input type="checkbox" id="push"> Отправлять коммиты в origin только в ветки queue/*</label>
+<small>Только для доверенного кода. Команды запускаются на этом компьютере.</small>
+</details>
+<div class="row"><h2>Очереди</h2><button id="add">+ Очередь</button></div>
+<div id="queues"></div>
+<label><input type="checkbox" id="chain"> Начинать каждую очередь от результата предыдущей</label>
+<div class="row"><button id="save">Сохранить</button><button class="primary" id="start">Запустить выбранные</button></div>
+<section id="monitor"></section>
+</main></body></html>
