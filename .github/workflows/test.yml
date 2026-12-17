@@ -14,3 +14,4 @@ jobs:
         with:
           node-version: 24
       - run: npm test
+      - run: node --check desktop/main.js && node --check desktop/preload.cjs && node --check desktop/ui.js && node --check src/cli.js

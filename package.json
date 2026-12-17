@@ -10,6 +10,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "start": "electron desktop/main.js",
+    "queue": "node src/cli.js"
   }
 }

@@ -61,3 +61,42 @@ test('resume pending commit without running the developer twice', async t => {
   assert.ok(!calls.includes('a'))
   assert.equal(git(repo,'rev-list','--count',q.branch),'4')
 })
+
+test('skip during development resumes with the independent task', async t => {
+  const {start,file} = fixture(t)
+  const controller = new AbortController()
+  const result = await start({signal:controller.signal,agent:async ctx => {
+    controller.abort('skip')
+    ctx.signal.throwIfAborted()
+  }})
+  assert.equal(result.skipped,true)
+  await start({agent})
+  assert.deepEqual(read(file).queues[0].tasks.map(t=>t.state),['deferred','pending','completed'])
+})
+
+test('requested checks and review corrections stay within the same task', async t => {
+  const {start,file} = fixture(t)
+  const data = read(file)
+  data.queues[0].tasks.length = 1
+  data.queues.push({...data.queues[0],branch:data.queues[0].branch+'-next',
+    tasks:[{...data.queues[0].tasks[0],id:'other'}]})
+  data.chain = true
+  save(file,data)
+  const roles = []
+  await start({agent:async ctx => {
+    if (ctx.task.id === 'other') return agent(ctx)
+    roles.push(ctx.role)
+    if (roles.length === 1) return 'CHECK 0'
+    if (roles.length === 3) return 'Fix edge case'
+    if (roles.length === 4) {
+      fs.writeFileSync(join(ctx.task.work,'extra'),'fixed')
+      return 'fixed'
+    }
+    return agent(ctx)
+  }})
+  const [a,b] = read(file).queues
+  assert.deepEqual(roles,['build','fix','review','fix','review'])
+  assert.equal(a.tasks[0].results[0].kind,'requested:0')
+  assert.equal(a.tip,b.initial)
+  assert.equal(b.tasks[0].state,'completed')
+})

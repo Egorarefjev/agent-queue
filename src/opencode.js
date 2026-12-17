@@ -1,9 +1,9 @@
 import { execute } from './process.js'
 
-export async function opencode({run, task, role, prompt, signal, save}) {
+export async function opencode({run, task, role, prompt, signal, save}, command = [process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
   const write = role === 'build' || role === 'fix'
   const session = write && task.session
-  const args = ['opencode', 'run', '--format', 'json', '--model', run.model,
+  const args = [...command, 'run', '--format', 'json', '--model', run.model,
     '--agent', write ? 'build' : 'plan']
   if (session) args.push('--session', session)
   // Use stdin for the task text so long prompts never become shell arguments.

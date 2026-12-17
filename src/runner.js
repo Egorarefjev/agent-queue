@@ -52,6 +52,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
           task.state = 'running'
           task.phase = 'prepare'
           task.started = Date.now()
+          delete task.finished
           save()
           let tree
           try {
@@ -61,7 +62,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
           } catch (error) {
             if (signal.aborted && signal.reason !== 'skip') throw signal.reason
             task.state = signal.aborted ? 'deferred' : 'needs_attention'
-            task.error = signal.aborted ? 'Deferred' : error.message.split('\n')[0].slice(0,200)
+            task.error = signal.aborted ? 'Deferred' : (error instanceof SyntaxError ? 'Invalid event data' : String(error.message).split('\n')[0].slice(0,200))
             task.finished = Date.now()
             save()
             if (signal.aborted) return {skipped:true}

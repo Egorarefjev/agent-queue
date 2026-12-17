@@ -10,6 +10,11 @@ export function environment() {
 
 export async function execute(cwd, [bin, ...args], { signal, line, env = {}, input, idle = 900000 } = {}) {
   signal?.throwIfAborted()
+  // npm is commonly a .cmd shim on Windows. Use npm's JS entrypoint instead of a shell.
+  if (windows && bin === 'npm' && process.env.npm_execpath?.endsWith('npm-cli.js')) {
+    args.unshift(process.env.npm_execpath)
+    bin = 'node'
+  }
   const child = spawn(bin, args, {
     cwd, detached: !windows, windowsHide: true, env: {...environment(), ...env},
   })

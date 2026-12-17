@@ -22,7 +22,8 @@ export async function develop(ctx, agent = opencode) {
     const {code, output} = await execute(task.work, argv, {signal})
     task.results.push({kind, code, ms:Date.now()-started})
     save()
-    return code === 0 ? null : 'Exit ' + code + '\n' + output
+    const safe = output.replace(/(authorization|password|token|secret|api[_-]?key)\s*[:=]\s*[^\r\n]+/gi, '$1=[redacted]')
+    return code === 0 ? null : 'Exit ' + code + '\n' + safe
   }
   if (!task.setup) {
     for (const cmd of run.setup) if (await check(cmd,'setup')) throw Error('Setup failed')
@@ -30,7 +31,7 @@ export async function develop(ctx, agent = opencode) {
     save()
   }
   if (run.plan && !task.plan) task.plan = (await ask('plan',brief + '\nPlan only. Identify reuse and edge cases.')).slice(-3000)
-  const menu = run.checks.map((cmd,i) => [i,cmd[0]])
+  const menu = run.checks.map((cmd,i) => [i,...cmd])
   let prompt = brief + '\n' + (task.plan || '') +
     '\nImplement in place. To request a check reply only CHECK <index>. ' +
     JSON.stringify(menu) + '. Otherwise summarize your changes.'

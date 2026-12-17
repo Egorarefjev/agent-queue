@@ -55,7 +55,8 @@ export function workspace(root, run, queue, task, save) {
         throw Error('Conflicting changes. Original preserved at ' + task.work + '. Inspect ' + work)
       }
     }
-    ;(task.previous ??= []).push(task.work)
+    task.previous ??= []
+    task.previous.push(task.work)
   }
   Object.assign(task, {work, base:queue.tip, session:null, setup:false, plan:null})
   save()
@@ -75,7 +76,7 @@ export function snapshot(work, base) {
 export function publish(run, queue, task, tree, save) {
   if (!task.intent) {
     if (queue.tip !== task.base || snapshot(task.work, task.base) !== tree) throw Error('Files changed after review')
-    const commit = git(task.work, 'commit-tree', tree, '-p', task.base, '-m', task.id + ': ' + task.prompt.split('\n')[0].slice(0,100))
+    const commit = git(task.work, 'commit-tree', tree, '-p', task.base, '-m', 'queue: ' + task.id)
     task.intent = {commit, tree}
     save()
   }
