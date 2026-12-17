@@ -2,7 +2,7 @@ import { git, snapshot } from './git.js'
 import { execute } from './process.js'
 import { opencode } from './opencode.js'
 import { formatChanges } from './format.js'
-import { diagnostic } from './journal.js'
+import { checkDiagnostics, diagnostic } from './journal.js'
 import { fixDecision } from './context.js'
 import { startPhase } from './telemetry.js'
 
@@ -34,16 +34,17 @@ export async function develop(ctx, agent = opencode) {
   async function check(argv, kind) {
     phase(kind)
     const started = Date.now()
-    const {code, output} = await execute(task.work, argv, {signal})
+    const diagnostics=checkDiagnostics()
+    const {code, output} = await execute(task.work, argv, {signal,outputLine:line=>diagnostics.add(line)})
     const finished = Date.now()
-    const safe = diagnostic(output,5000)
-    task.results.push({kind, code, started, finished, ms:finished-started, ...(code===0?{}:{diagnostic:safe.slice(-2000)})})
+    const safe = code===0?null:diagnostics.finish(output)
+    task.results.push({kind, code, started, finished, ms:finished-started, ...(code===0?{}:{diagnostic:safe})})
     save()
-    return code === 0 ? null : 'Exit ' + code + '\n' + safe
+    return code === 0 ? null : 'Command: '+diagnostic(argv.slice(0,3).join(' '),300)+'\nExit ' + code + '\n' + safe
   }
   const format = () => formatChanges({work:task.work,base:task.base,commands:run.format,runCheck:check})
   if (!task.setup) {
-    for (const cmd of run.setup) if (await check(cmd,'setup')) throw Error('Setup failed')
+    for (const [i,cmd] of run.setup.entries()) if (await check(cmd,'setup:'+i)) throw Error('Setup failed')
     task.setup = true
     save()
   }
@@ -57,6 +58,7 @@ export async function develop(ctx, agent = opencode) {
   const menu = run.checks.map((cmd,i) => [i,...cmd])
   const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan : ''
   const formatNotice = run.format?.length ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
+  delete task.lastIssue
   let prompt = brief + plan + formatNotice +
     '\nImplement in place. To request a check reply only CHECK <index>. ' +
     JSON.stringify(menu) + '. Otherwise summarize your changes.'
@@ -86,12 +88,14 @@ export async function develop(ctx, agent = opencode) {
       if (diff.length > 60000) throw Error('Split task for full review')
       const verdict = await ask('review', brief + '\nReview correctness, tests, edge cases, reuse and architecture. ' +
         'Return exactly APPROVE or concrete required fixes. Diff:\n' + diff)
-      if (verdict === 'APPROVE') return tree
+      if (verdict === 'APPROVE') {delete task.lastIssue;return tree}
       issue = verdict.slice(-4000)
     }
+    task.lastIssue={at:Date.now(),phase:task.phase,message:diagnostic(issue,17000)}
+    save()
     if (seen.has(tree)) throw Error('No progress or repeated changes')
     seen.add(tree)
-    prompt = 'Fix only these issues in the existing work. Do not weaken tests.\n' + issue
+    prompt = 'Fix only these issues in the existing work. Inspect the failing assertion or diagnostic and change the responsible implementation or genuinely incorrect test. Do not weaken tests, and do not claim a fix without making the necessary change.\n' + issue
   }
   throw Error('Fix budget exhausted')
 }

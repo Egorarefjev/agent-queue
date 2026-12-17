@@ -28,6 +28,11 @@ function errorText(error) {
     .replace('Missing saved worktree','Сохранённая рабочая папка отсутствует')
     .replace('Another run is active','Другой запуск уже выполняется')
     .replace('Deferred','Задача отложена')
+    .replace('No progress or repeated changes','Исправление не изменило результат — повторять одну и ту же попытку бессмысленно.')
+    .replace('Fix budget exhausted','Лимит попыток исправления исчерпан.')
+    .replace('Error excerpts:','Фрагменты ошибок:')
+    .replace('Output tail:','Конец вывода:')
+    .replace('additional diagnostic lines omitted','часть диагностических строк пропущена')
 }
 function showError(error) {
   $('error').textContent = errorText(error)
@@ -260,7 +265,7 @@ function stat(parent,label,value) {
 }
 function commandLabel(run,kind) {
   const [type,index]=String(kind??'').split(':')
-  const cmd=(type==='setup'?run.setup:type==='format'?run.format:run.checks)?.[Number(index??0)]
+  const cmd=(type==='setup'?run.setup:type==='format'?run.format:run.checks)?.[index===undefined?-1:Number(index)]
   return cmd?.length?cmd.slice(0,3).join(' ').slice(0,120):phaseLabel(kind)+(index!==undefined?' №'+(Number(index)+1):'')
 }
 function stageList(parent,run,t,live) {
@@ -281,7 +286,8 @@ function stageList(parent,run,t,live) {
 }
 function lastFailure(run,t) {
   const result=t.results?.findLast(r=>r.code!==0)
-  if(t.error&&t.state==='needs_attention') return {title:errorText(t.error),detail:result?commandLabel(run,result.kind)+' · код '+result.code+'\n'+(result.diagnostic??''):''}
+  if(t.lastIssue&&(!t.error||['No progress or repeated changes','Fix budget exhausted'].includes(t.error))) return {title:t.error?errorText(t.error):phaseLabel(t.lastIssue.phase),detail:t.lastIssue.message}
+  if(t.error&&t.state==='needs_attention') return {title:errorText(t.error),command:result?commandLabel(run,result.kind)+' · код '+result.code:'',detail:result?.diagnostic??''}
   return result?{title:commandLabel(run,result.kind)+' · код '+result.code,detail:result.diagnostic??'Подробности не сохранены предыдущей версией.'}:null
 }
 function failurePanel(parent,run,t) {
@@ -290,6 +296,7 @@ function failurePanel(parent,run,t) {
   const box=item(parent,'div');box.className='failure-panel'
   item(box,'small','Последняя ошибка')
   item(box,'strong',failure.title)
+  if(failure.command) item(box,'span',failure.command)
   if(failure.detail) {const d=item(box,'details');d.dataset.key=run.id+':'+t.id+':failure';item(d,'summary','Диагностика');item(d,'pre',failure.detail)}
 }
 function sessionSummary(t) {
@@ -363,7 +370,7 @@ function taskJournal(parent,t,key,run) {
 }
 function taskDetails(parent,run,t,key,live) {
   taskJournal(parent,t,key+':journal',run)
-  if(t.plan) {const d=item(parent,'details');d.dataset.key=key+':plan';item(d,'summary','План реализации');item(d,'p',t.plan)}
+  if(t.plan) {const d=item(parent,'details');d.dataset.key=key+':plan';item(d,'summary','План реализации · '+number(t.plan.length)+' символов');item(d,'div',t.plan).className='plan-text';if(t.plan.length===3000) item(d,'small','В старых версиях план мог обрезаться до 3000 символов. Новый запуск сохранит полный план.')}
   if(t.calls?.length||t.results?.length||t.work) {
     const d=item(parent,'details');d.dataset.key=key+':technical';item(d,'summary','Токены, сессии и проверки · '+(t.calls?.length??0)+' вызовов / '+(t.results?.length??0)+' команд')
     const counts=sessionSummary(t)

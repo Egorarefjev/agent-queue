@@ -97,3 +97,66 @@ test('requested check fix below the threshold reuses the developer session',asyn
   })
   assert.deepEqual(roles,['build','fix','review'])
 })
+
+test('failed assertions survive noisy checks and reach the next fix',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-diagnostic-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'Fix assertion',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+  const run={setup:[],checks:[[process.execPath,'-e',[
+    'if(require("node:fs").readFileSync("result.txt","utf8")==="good")process.exit(0)',
+    'console.error("✖ owner queue assertion failed")',
+    'console.error("AssertionError: expected 2, actual 1")',
+    'for(let i=0;i<1000;i++)console.log("✔ successful unrelated test "+i)',
+    'process.exitCode=1',
+  ].join(';')]]}
+  const roles=[]
+  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt})=>{
+    roles.push(role)
+    if(role==='build'){
+      fs.writeFileSync(join(work,'result.txt'),'bad')
+      return 'Done'
+    }
+    if(role==='fix'){
+      assert.match(prompt,/owner queue assertion failed/)
+      assert.match(prompt,/expected 2, actual 1/)
+      fs.writeFileSync(join(work,'result.txt'),'good')
+      return 'Fixed'
+    }
+    return 'APPROVE'
+  })
+  assert.deepEqual(roles,['build','fix','review'])
+  assert.match(task.results[0].diagnostic,/expected 2, actual 1/)
+  assert.ok(task.results[0].diagnostic.length<17000)
+})
+
+test('setup failure identifies the correct indexed command',async t=>{
+  const task={work:process.cwd(),id:'a',prompt:'Setup',needs:[],results:[]}
+  const run={setup:[[process.execPath,'-e','process.exit(0)'],[process.execPath,'-e','console.error("second setup failed");process.exit(1)']]}
+  await assert.rejects(develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},()=>assert.fail('Agent must not run')),/Setup failed/)
+  assert.deepEqual(task.results.map(r=>[r.kind,r.code]),[['setup:0',0],['setup:1',1]])
+  assert.match(task.results[1].diagnostic,/second setup failed/)
+})
+
+test('repeating identical failed work stops and preserves the actual issue',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-repeated-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'Fix assertion',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+  const run={setup:[],checks:[[process.execPath,'-e','console.error("AssertionError: current failure");process.exit(1)']]}
+  const roles=[]
+  await assert.rejects(develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role})=>{
+    roles.push(role)
+    if(role==='build')fs.writeFileSync(join(work,'result.txt'),'bad')
+    return 'Done'
+  }),/No progress or repeated changes/)
+  assert.deepEqual(roles,['build','fix'])
+  assert.match(task.lastIssue.message,/current failure/)
+  assert.equal(fs.readFileSync(join(work,'result.txt'),'utf8'),'bad')
+})
