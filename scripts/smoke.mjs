@@ -1,9 +1,15 @@
 import { app, BrowserWindow, dialog } from 'electron'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+function log(message) {
+  console.log(message)
+  const file = process.env.AGENT_QUEUE_SMOKE_LOG
+  if (file) appendFileSync(file,String(message)+'\n')
+}
+log('Electron smoke script started')
 const home = mkdtempSync(join(tmpdir(),'queue-ui-'))
 process.env.HOME = home
 if (process.platform==='win32') process.env.USERPROFILE = home
@@ -14,15 +20,16 @@ writeFileSync(config,JSON.stringify({repo:home,base:'dev',model:'test/model',
   cli:join(home,'opencode.cmd'),env:{OPENCODE_CONFIG:join(home,'opencode.json')},
   setup:[['npm','ci']],checks:[['npm','test'],['node','-e','console.log("a b")']]}))
 dialog.showOpenDialog = async (_,options)=>({canceled:false,filePaths:options.filters[0].extensions.includes('json')?[config]:[second,first]})
-setTimeout(() => app.exit(1), 30000)
+setTimeout(() => { log('Timed out waiting for the UI'); app.exit(1) }, 30000)
 
 async function smoke() {
   app.on('web-contents-created', (_, contents) => {
-    contents.on('console-message', (_, details) => console.log(details.message))
-    contents.on('preload-error', (_, path, error) => console.error(path,error))
+    contents.on('console-message', (_, details) => log(details.message))
+    contents.on('preload-error', (_, path, error) => log(path+': '+error))
   })
   const {ready} = await import('../desktop/main.js')
   await ready
+  log('Window loaded')
   const [window] = BrowserWindow.getAllWindows()
   const data = await window.webContents.executeJavaScript(`
     (async () => {
@@ -54,6 +61,7 @@ async function smoke() {
   assert.deepEqual(data.queues[0].tasks,[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}])
   assert.equal(data.opencodeConfig,join(home,'opencode.json'))
   assert.equal(data.checks,'["npm","test"]\n["node","-e","console.log(\\"a b\\")"]')
+  log('Draft imported, edited and saved')
   const reloaded = new Promise(resolve=>window.webContents.once('did-finish-load',resolve))
   window.reload()
   await reloaded
@@ -65,6 +73,7 @@ async function smoke() {
     })()
   `)
   assert.deepEqual(restored,{model:'test/model',checks:data.checks,name:'Night',tasks:2})
+  log('Reload restored the draft')
   app.exit(0)
 }
-smoke().catch(error => { console.error(error); app.exit(1) })
+smoke().catch(error => { log(error.stack || String(error)); app.exit(1) })
