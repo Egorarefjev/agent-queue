@@ -57,6 +57,14 @@ async function smoke() {
       if (document.querySelector('.task-error').textContent) throw Error('Stale dependency warning')
       byId('collapse-all').click()
       if (!document.querySelector('.task').closest('article').querySelector('.queue-actions').parentElement.hidden) throw Error('Queue not collapsed')
+      byId('prettier-format').click()
+      if(!byId('format').value.includes('{files}')) throw Error('Formatter preset missing placeholder')
+      byId('profile-name').value='Kladit'
+      byId('profile-save').click()
+      await wait(()=>byId('profile-select').value==='Kladit')
+      byId('model').value='different/model'; byId('model').dispatchEvent(new Event('input'))
+      byId('profile-load').click()
+      if(byId('model').value!=='test/model' || document.querySelectorAll('.task').length!==2) throw Error('Profile changed tasks or failed to restore settings')
       const checks = byId('checks').value
       byId('checks').value=''; byId('checks').dispatchEvent(new Event('input'))
       byId('start').click()
@@ -71,6 +79,7 @@ async function smoke() {
   assert.deepEqual(data.queues[0].tasks,[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}])
   assert.equal(data.workDirectory,home+'/custom-worktrees')
   assert.equal(data.contextLimit,'262144')
+  assert.match(data.format,/prettier.*\{files\}/)
   assert.equal(data.fixContextThreshold,'75')
   assert.equal(data.opencodeConfig,join(home,'opencode.json'))
   assert.equal(data.checks,'["npm","test"]\n["node","-e","console.log(\\"a b\\")"]')
@@ -81,6 +90,8 @@ async function smoke() {
   const restored = await window.webContents.executeJavaScript(`
     (async()=>{
       while(!document.querySelector('.task')) await new Promise(resolve=>setTimeout(resolve,25))
+      while(![...document.querySelector('#profile-select').options].some(o=>o.value==='Kladit')) await new Promise(resolve=>setTimeout(resolve,25))
+      if(!document.querySelector('#format').value.includes('{files}')) throw Error('Formatter settings not restored')
       if(document.querySelector('#contextLimit').value!=='262144' || document.querySelector('#fixContextThreshold').value!=='75') throw Error('Context settings not restored')
       return {workDirectory:document.querySelector('#workDirectory').value, model:document.querySelector('#model').value, checks:document.querySelector('#checks').value,
         name:document.querySelector('.queue-heading input:not([type=checkbox])').value, tasks:document.querySelectorAll('.task').length, collapsed:document.querySelector('.queue-actions:not(.compact-actions)').parentElement.hidden}
@@ -93,7 +104,7 @@ async function smoke() {
     {id:'001',state:'completed',needs:[],calls:[],results:[]},
     {id:'002',state:'running',needs:['001'],phase:'build',started:now-6000,work:home,
       timeline:[{name:'plan',started:now-6000,finished:now-4000},{name:'build',started:now-4000}],
-      calls:[{role:'build',started:now-4000,lastOutputAt:now-1000,lastTool:{name:'edit',at:now-1000},
+      calls:[{role:'build',session:'ses_test',compactions:{count:2,at:now-1000},journal:[{at:now-1000,kind:'tool',name:'edit',file:'src/file.js'}],started:now-4000,lastOutputAt:now-1000,lastTool:{name:'edit',at:now-1000},
         steps:1,tokens:{input:10,output:20},samples:[{step:1,at:now-1000,input:10,output:20}]}],results:[]},
   ]}]}
   writeFileSync(join(home,'.agent-queue',id+'.json'),JSON.stringify(run))
@@ -102,6 +113,10 @@ async function smoke() {
     (async()=>{
       while(!document.querySelector('.run-queue')) await new Promise(resolve=>setTimeout(resolve,25))
       if(!document.querySelector('.progress-caption').textContent.includes('50%')) throw Error('Wrong progress')
+      if(!document.querySelector('.run-task:nth-of-type(2)').textContent.includes('Сжатия: 2')) throw Error('Compaction count missing')
+      document.querySelector('.journal').open=true
+      while(!document.querySelector('.journal-row')) await new Promise(resolve=>setTimeout(resolve,25))
+      if(!document.querySelector('.journal-row').textContent.includes('src/file.js')) throw Error('Tool journal missing path')
     })()
   `)
   await window.webContents.executeJavaScript(`

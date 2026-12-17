@@ -16,6 +16,14 @@
 <aside id="settings">
   <div class="section-heading"><h2>Настройки</h2><button id="import-config">Импорт JSON</button></div>
   <div class="settings-group">
+    <h3>Профили проектов</h3>
+    <label>Сохранённые профили<select id="profile-select"><option value="">Не выбран</option></select></label>
+    <div class="profile-actions"><button id="profile-load">Применить</button><button id="profile-delete">Удалить</button></div>
+    <label>Название профиля<input id="profile-name" maxlength="80" placeholder="Например, Kladit"></label>
+    <button id="profile-save">Сохранить профиль</button>
+    <p class="hint">Профиль хранит настройки проекта, но не очереди и задачи.</p>
+  </div>
+  <div class="settings-group">
     <h3>Проект</h3>
     <label for="repo">Репозиторий</label>
     <div class="input-group"><input id="repo" placeholder="Локальный путь"><button id="pick" aria-label="Выбрать репозиторий">Обзор</button></div>
@@ -37,6 +45,9 @@
   <div class="settings-group">
     <h3>Проверки</h3>
     <label>Подготовка рабочей копии<textarea id="setup" rows="2" placeholder="npm ci"></textarea></label>
+    <label>Автоформатирование изменённых файлов<textarea id="format" rows="2" placeholder="Необязательно"></textarea></label>
+    <p class="hint">Один аргумент {files} заменяется списком изменённых файлов. Форматирование выполняется перед проверками.</p>
+    <button id="prettier-format">Подставить Prettier</button>
     <label>Команды проверок<textarea id="checks" rows="5">node --test</textarea></label>
     <p id="checks-hint" class="hint">Одна команда или JSON-массив аргументов на строку.</p>
     <button id="npm-checks">Подставить npm-проверки</button>

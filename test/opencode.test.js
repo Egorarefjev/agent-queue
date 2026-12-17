@@ -97,3 +97,21 @@ test('continuous reasoning still publishes activity before the call ends',async(
   assert.equal(task.calls[0].stepOpen,false)
   assert.equal(task.calls[0].success,true)
 })
+
+test('completed call records explicit session compactions and safe tool metadata',async()=>{
+  const task={work:process.cwd(),calls:[]}
+  const run={queues:[{tasks:[task]}],model:'mock'}
+  const script=`
+    if(process.argv[1]==='session'){
+      console.log(JSON.stringify({info:{id:'ses_mock'},messages:[{type:'compaction',id:'a',status:'completed',summary:'private transcript'}]}))
+    }else{
+      const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'ses_mock'}))
+      send('tool_use',{tool:'read',state:{input:{filePath:'src/file.js'},output:'private file contents'}})
+      send('text',{text:'done'})
+    }
+  `
+  assert.equal(await opencode({task,run,role:'build',prompt:'hello',save(){}},[process.execPath,'-e',script,'--']),'done')
+  assert.equal(task.calls[0].compactions.count,1)
+  assert.equal(task.calls[0].journal[0].name,'read')
+  assert.doesNotMatch(JSON.stringify(task.calls[0]),/private transcript|private file contents/)
+})

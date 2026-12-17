@@ -1,6 +1,8 @@
 import { git, snapshot } from './git.js'
 import { execute } from './process.js'
 import { opencode } from './opencode.js'
+import { formatChanges } from './format.js'
+import { diagnostic } from './journal.js'
 import { fixDecision } from './context.js'
 import { startPhase } from './telemetry.js'
 
@@ -20,7 +22,7 @@ export async function develop(ctx, agent = opencode) {
       // Keep the worktree and checks; only the conversation is replaced.
       task.session = null
       const changed = git(task.work,'status','--short','--untracked-files=all').slice(0,6000)
-      prompt = brief + plan + '\nContinue the existing implementation in this working copy. Do not start over. ' +
+      prompt = brief + plan + formatNotice + '\nContinue the existing implementation in this working copy. Do not start over. ' +
         'Inspect the changed files before editing. Do not weaken tests.\nChanged files:\n' + changed +
         '\nPrevious implementation summary:\n' + (task.summary || 'Not yet available') +
         '\nCurrent diagnostic or requested next step:\n' + prompt +
@@ -34,11 +36,12 @@ export async function develop(ctx, agent = opencode) {
     const started = Date.now()
     const {code, output} = await execute(task.work, argv, {signal})
     const finished = Date.now()
-    task.results.push({kind, code, started, finished, ms:finished-started})
+    const safe = diagnostic(output,5000)
+    task.results.push({kind, code, started, finished, ms:finished-started, ...(code===0?{}:{diagnostic:safe.slice(-2000)})})
     save()
-    const safe = output.replace(/(authorization|password|token|secret|api[_-]?key)\s*[:=]\s*[^\r\n]+/gi, '$1=[redacted]')
     return code === 0 ? null : 'Exit ' + code + '\n' + safe
   }
+  const format = () => formatChanges({work:task.work,base:task.base,commands:run.format,runCheck:check})
   if (!task.setup) {
     for (const cmd of run.setup) if (await check(cmd,'setup')) throw Error('Setup failed')
     task.setup = true
@@ -53,7 +56,8 @@ export async function develop(ctx, agent = opencode) {
   }
   const menu = run.checks.map((cmd,i) => [i,...cmd])
   const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan : ''
-  let prompt = brief + plan +
+  const formatNotice = run.format?.length ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
+  let prompt = brief + plan + formatNotice +
     '\nImplement in place. To request a check reply only CHECK <index>. ' +
     JSON.stringify(menu) + '. Otherwise summarize your changes.'
   const seen = new Set()
@@ -63,10 +67,12 @@ export async function develop(ctx, agent = opencode) {
     while (/^CHECK \d+$/.test(answer)) {
       const index = Number(answer.slice(6))
       if (++requests > 6 || !run.checks[index]) throw Error('Invalid or repeated check request')
+      await format()
       const diagnostic = await check(run.checks[index], 'requested:' + index)
       answer = await ask('fix', (diagnostic || 'Check passed') + '\nContinue the same task.')
     }
     task.summary = answer.slice(-1200)
+    await format()
     phase('verify')
     const tree = snapshot(task.work, task.base)
     let issue = tree === git(task.work,'rev-parse',task.base + '^{tree}') ? 'No changes' : null

@@ -10,7 +10,7 @@ export function importLegacyConfig(value) {
   })) {
     if (typeof raw === 'string') result[key] = raw
   }
-  for (const key of ['setup','checks']) {
+  for (const key of ['setup','format','checks']) {
     if (value[key] === undefined) continue
     if (typeof value[key] === 'string') result[key] = value[key]
     else if (Array.isArray(value[key]) && value[key].every(cmd=>Array.isArray(cmd) && cmd.length && cmd.every(x=>typeof x==='string'))) {

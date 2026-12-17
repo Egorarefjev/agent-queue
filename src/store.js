@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { validateFormat } from './format.js'
 import { configuredContext } from './context.js'
 import { createRun } from './scheduler.js'
 
@@ -42,7 +43,7 @@ export function prepare(config) {
   const id = randomUUID()
   return {
     id, repo, base, model, checks, ...opencodeOptions, workDirectory, push: push === true, chain: chain === true,
-    contextLimit, fixContextThreshold,
+    contextLimit, fixContextThreshold, format:validateFormat(config.format),
     plan: config.plan === true, setup: config.setup ?? [],
     queues: queues.map(({name, tasks}, i) => {
       const run = createRun(tasks)

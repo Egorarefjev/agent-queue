@@ -1,3 +1,4 @@
+import { validateFormat } from './format.js'
 import { acquireRunLock } from './run-lock.js'
 import { join } from 'node:path'
 import { schedule } from './scheduler.js'
@@ -6,13 +7,14 @@ import { develop } from './workflow.js'
 import { startPhase, finishPhase, recoverPhase } from './telemetry.js'
 import { read, save as write } from './store.js'
 
-export async function executeRun(root, id, {signal = new AbortController().signal, retry, agent, notify} = {}) {
+export async function executeRun(root, id, {signal = new AbortController().signal, retry, agent, notify, format} = {}) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid run ID')
   const file = join(root, id + '.json')
   const release = await acquireRunLock(root)
   try {
     const run = read(file)
     const save = () => { run.updatedAt = Date.now(); write(file,run); notify?.(run) }
+    if(format!==undefined) {run.format=validateFormat(format);save()}
     for (const [i,queue] of run.queues.entries()) {
       signal.throwIfAborted()
       const previous = run.queues[i-1]
