@@ -64,3 +64,5 @@ Use **Отложить текущую** to defer a task and continue independent
 When the branch has advanced, retry copies pending changes to a new worktree using a three-way patch. On conflict, inspect both paths in the report. Resolve the edits in the original worktree and retry. Never move or delete an active worktree. Worktrees are retained for inspection and can occupy substantial disk space. Clean up completed copies with Git worktree commands only after checking the queue branch.
 
 Drafts, task text, summaries, run state and reports are private local files in `.agent-queue` under your home directory. Protect that directory. The runner does not migrate previous orchestrator sessions.
+
+Only one runner can own a local state directory. Stop older versions before upgrading. Windows uses a named pipe and Linux uses an abstract Unix socket. Neither needs a TCP port or a stale file cleanup step. Use a local home directory in a single OS session, not a shared directory across hosts or containers.

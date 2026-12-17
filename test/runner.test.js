@@ -100,3 +100,39 @@ test('requested checks and review corrections stay within the same task', async 
   assert.equal(a.tip,b.initial)
   assert.equal(b.tasks[0].state,'completed')
 })
+
+test('only one process resumes after a crash and a rejected contender cannot unlock it', {timeout:30000}, async t => {
+  const {fork} = await import('node:child_process')
+  const {once} = await import('node:events')
+  const {root,run,start} = fixture(t)
+  const worker = new URL('../scripts/lock-worker.js', import.meta.url)
+  function spawnRunner() {
+    const child = fork(worker, [root,run.id])
+    t.after(() => { if (child.exitCode === null) child.kill() })
+    return child
+  }
+  async function race(children) {
+    await Promise.all(children.map(child => once(child,'message')))
+    return Promise.all(children.map(async child => {
+      const result = once(child,'message')
+      child.send('resume')
+      return (await result)[0]
+    }))
+  }
+  const original = spawnRunner()
+  assert.deepEqual(await race([original]), ['entered'])
+  const exited = once(original,'exit')
+  original.kill('SIGKILL')
+  await exited
+
+  const contenders = [spawnRunner(),spawnRunner()]
+  const results = await race(contenders)
+  assert.deepEqual([...results].sort(), ['Another run is active','entered'])
+  await assert.rejects(start({agent}), /Another run is active/)
+  const winner = contenders[results.indexOf('entered')]
+  const stopped = once(winner,'exit')
+  winner.kill('SIGKILL')
+  await stopped
+  const result = await start({agent})
+  assert.ok(result.run.queues[0].tasks.every(task => task.state === 'completed'))
+})
