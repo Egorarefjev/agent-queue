@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { executeRun } from '../src/runner.js'
 import { read, save, prepare } from '../src/store.js'
 import { readMarkdownTasks } from '../src/markdown.js'
+import { importLegacyConfig } from '../src/legacy-config.js'
 
 const root = join(homedir(), '.agent-queue')
 const draft = join(root,'draft.json')
@@ -33,7 +34,7 @@ async function start(id, retry) {
 export const ready = app.whenReady().then(async () => {
   fs.mkdirSync(root,{recursive:true})
   window = new BrowserWindow({
-    width:1120, height:800, minWidth:820, minHeight:620,
+    width:1320, height:880, minWidth:820, minHeight:620,
     webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false},
   })
   window.webContents.setWindowOpenHandler(() => ({action:'deny'}))
@@ -53,6 +54,13 @@ export const ready = app.whenReady().then(async () => {
       })
       return result.canceled ? [] : readMarkdownTasks(result.filePaths)
     }
+    if (action === 'import-config') {
+      const result = await dialog.showOpenDialog(window,{
+        properties:['openFile'], filters:[{name:'JSON',extensions:['json']}],
+      })
+      return result.canceled ? null : importLegacyConfig(JSON.parse(fs.readFileSync(result.filePaths[0],'utf8').replace(/^\uFEFF/,'')))
+    }
+    if (action === 'validate') { prepare(data); return true }
     if (action === 'load') return fs.existsSync(draft) ? read(draft) : null
     if (action === 'save') return save(draft,data)
     if (action === 'history') return fs.readdirSync(root).filter(x=>/^[a-f0-9-]{36}\.json$/.test(x))
