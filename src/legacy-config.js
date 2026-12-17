@@ -3,7 +3,7 @@ export function importLegacyConfig(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Ожидается объект конфигурации JSON')
   const result = {}
   for (const [key, raw] of Object.entries({
-    repo:value.repo, base:value.base, model:value.model,
+    repo:value.repo, base:value.base, model:value.model, workDirectory:value.workDirectory,
     opencodeExecutable:value.opencodeExecutable ?? value.cli,
     opencodeConfig:value.opencodeConfig ?? value.env?.OPENCODE_CONFIG,
     opencodeData:value.opencodeData ?? value.env?.XDG_DATA_HOME,

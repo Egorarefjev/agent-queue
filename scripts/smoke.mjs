@@ -41,6 +41,9 @@ async function smoke() {
       await wait(()=>document.querySelector('article'))
       byId('import-config').click()
       await wait(()=>byId('model').value==='test/model')
+      const work = byId('workDirectory')
+      if (!work.value.endsWith('worktrees')) throw Error('Missing default worktree folder')
+      work.value=byId('repo').value+'/custom-worktrees'; work.dispatchEvent(new Event('input'))
       const queue = document.querySelector('article')
       const name = queue.querySelector('.queue-heading input:not([type=checkbox])')
       name.value='Night'; name.dispatchEvent(new Event('input'))
@@ -62,6 +65,7 @@ async function smoke() {
   `)
   assert.equal(data.queues[0].name,'Night')
   assert.deepEqual(data.queues[0].tasks,[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}])
+  assert.equal(data.workDirectory,home+'/custom-worktrees')
   assert.equal(data.opencodeConfig,join(home,'opencode.json'))
   assert.equal(data.checks,'["npm","test"]\n["node","-e","console.log(\\"a b\\")"]')
   log('Draft imported, edited and saved')
@@ -71,11 +75,11 @@ async function smoke() {
   const restored = await window.webContents.executeJavaScript(`
     (async()=>{
       while(!document.querySelector('.task')) await new Promise(resolve=>setTimeout(resolve,25))
-      return {model:document.querySelector('#model').value, checks:document.querySelector('#checks').value,
+      return {workDirectory:document.querySelector('#workDirectory').value, model:document.querySelector('#model').value, checks:document.querySelector('#checks').value,
         name:document.querySelector('.queue-heading input:not([type=checkbox])').value, tasks:document.querySelectorAll('.task').length}
     })()
   `)
-  assert.deepEqual(restored,{model:'test/model',checks:data.checks,name:'Night',tasks:2})
+  assert.deepEqual(restored,{workDirectory:data.workDirectory,model:'test/model',checks:data.checks,name:'Night',tasks:2})
   log('Reload restored the draft')
   app.exit(0)
 }

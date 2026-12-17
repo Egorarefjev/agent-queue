@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { environment, execute } from './process.js'
@@ -39,7 +39,9 @@ export function workspace(root, run, queue, task, save) {
   if (task.work && !existsSync(join(task.work, '.git'))) throw Error('Missing saved worktree')
   if (task.work && git(task.work, 'rev-parse', 'HEAD') !== task.base) throw Error('Unexpected worktree HEAD')
   if (task.work && task.base === queue.tip) return
-  const work = join(root, 'work', randomUUID())
+  const directory = run.workDirectory || join(root,'work')
+  mkdirSync(directory,{recursive:true})
+  const work = join(directory,randomUUID())
   git(run.repo, 'worktree', 'add', '--detach', work, queue.tip)
   if (task.work) {
     const tree = snapshot(task.work, task.base)
