@@ -9,10 +9,10 @@
 </head><body>
 <header class="topbar">
   <strong>Agent Queue</strong>
-  <nav aria-label="Разделы"><button id="editor-tab" aria-pressed="true">Очереди</button><button id="history" aria-pressed="false">Запуски</button></nav>
+  <nav aria-label="Разделы"><button id="editor-tab" aria-pressed="true">Очереди</button><button id="live-tab" aria-pressed="false">Текущий запуск</button><button id="history" aria-pressed="false">История</button></nav>
   <span id="state" role="status">Готов к работе</span>
 </header>
-<div class="layout">
+<div class="layout" id="layout">
 <aside id="settings">
   <div class="section-heading"><h2>Настройки</h2><button id="import-config">Импорт JSON</button></div>
   <div class="settings-group">
@@ -63,7 +63,7 @@
     <div id="queues"></div>
   </div>
   <section id="monitor" hidden></section>
-  <div class="run-bar">
+  <div class="run-bar" id="run-bar">
     <label class="checkbox"><input type="checkbox" id="chain"> Связать очереди последовательно</label>
     <button class="primary" id="start" disabled>Запустить выбранные</button>
   </div>

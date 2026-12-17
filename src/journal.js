@@ -11,6 +11,35 @@ export function diagnostic(text,limit=2000) {
     .slice(-limit)
 }
 
+// Successful test listings can be thousands of lines. Preserve error excerpts
+// independently of the output tail, including assertion details and stacks.
+export function checkDiagnostics() {
+  const limit=6000
+  let first='',last='',tail='',remaining=0,overflow=false,dropped=false
+  const failure=/^\s*(?:[✖✗×]|not ok\b|FAIL(?:ED)?\b|(?:npm\s+(?:ERR!|error)|error\b|(?:[A-Za-z]*Error|AssertionError):)|.*?\berror TS\d+:)/i
+  const passed=/^\s*(?:[✔✓]|ok\s+\d+\b|PASS\b)/i
+  return {
+    add(raw) {
+      const line=diagnostic(raw,2000)
+      if(passed.test(line)) {remaining=0;return}
+      tail=(tail+line+'\n').slice(-4000)
+      if(failure.test(line)) remaining=9
+      if(!remaining) return
+      remaining--
+      if(!line.trim()) return
+      const entry=line+'\n'
+      if(!overflow&&first.length+entry.length<=limit) first+=entry
+      else {overflow=true;dropped ||= last.length+entry.length>limit;last=(last+entry).slice(-limit)}
+    },
+    finish(output) {
+      const ending=tail.trimEnd()||diagnostic(output,4000)
+      const excerpt=first+(dropped?'\n[… additional diagnostic lines omitted …]\n':'')+last
+      if(!excerpt) return ending
+      return 'Error excerpts:\n'+excerpt.trimEnd()+(ending&&!excerpt.includes(ending)?'\n\nOutput tail:\n'+ending:'')
+    },
+  }
+}
+
 function projectPath(work,value) {
   if(typeof value!=='string' || !value || value.length>1000 || /[\r\n\0]/.test(value)) return
   const rel=path.relative(work,path.resolve(work,value))

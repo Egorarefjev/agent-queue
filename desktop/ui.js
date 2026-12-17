@@ -25,6 +25,14 @@ function errorText(error) {
     .replace('Unknown dependency: ','Не найдена зависимость: ')
     .replace('Dependency cycle at ','Циклическая зависимость: ')
     .replace('Missing name or prompt','Заполните название очереди и промпты задач.')
+    .replace('Missing saved worktree','Сохранённая рабочая папка отсутствует')
+    .replace('Another run is active','Другой запуск уже выполняется')
+    .replace('Deferred','Задача отложена')
+    .replace('No progress or repeated changes','Исправление не изменило результат — повторять одну и ту же попытку бессмысленно.')
+    .replace('Fix budget exhausted','Лимит попыток исправления исчерпан.')
+    .replace('Error excerpts:','Фрагменты ошибок:')
+    .replace('Output tail:','Конец вывода:')
+    .replace('additional diagnostic lines omitted','часть диагностических строк пропущена')
 }
 function showError(error) {
   $('error').textContent = errorText(error)
@@ -164,217 +172,359 @@ function selected() {
   }))
   return {...data,setup:commands(data.setup),format:commands(data.format),checks:commands(data.checks)}
 }
+let historyRuns=[], selectedHistoryId=null, timerRenderers=[]
 function switchView(view) {
-  currentView = view
-  $('editor').hidden = view !== 'editor'
-  $('monitor').hidden = view !== 'monitor'
-  $('editor-tab').setAttribute('aria-pressed',String(view==='editor'))
-  $('history').setAttribute('aria-pressed',String(view==='monitor'))
+  currentView=view
+  if(view==='editor') timerRenderers=[]
+  const editing=view==='editor'
+  $('editor').hidden=!editing
+  $('settings').hidden=!editing
+  $('run-bar').hidden=!editing
+  $('monitor').hidden=editing
+  $('layout').classList.toggle('monitor-layout',!editing)
+  $('editor-tab').setAttribute('aria-pressed',String(editing))
+  $('live-tab').setAttribute('aria-pressed',String(view==='live'))
+  $('history').setAttribute('aria-pressed',String(view==='history'))
 }
-const labels = {running:'В работе',completed:'Готово',pending:'Ожидает',needs_attention:'Нужно исправить',deferred:'Отложено'}
-const phases = {prepare:'Подготовка',setup:'Зависимости',format:'Форматирование',plan:'План',build:'Разработка',fix:'Исправление',verify:'Проверка',requested:'Проверка по запросу',review:'Ревью'}
-const phaseLabel = name => phases[name?.split(':')[0]] || name || '—'
-const number = n => Number.isFinite(n) ? n.toLocaleString('ru-RU') : '—'
+const labels={running:'В работе',completed:'Готово',pending:'Ожидает',needs_attention:'Нужно исправить',deferred:'Отложено'}
+const phases={prepare:'Подготовка',setup:'Установка зависимостей',format:'Форматирование',plan:'Планирование',build:'Разработка',fix:'Исправление',verify:'Проверка',requested:'Проверка по запросу',review:'Ревью'}
+const tools={read:'Чтение файла',write:'Запись файла',edit:'Редактирование файла',grep:'Поиск текста',glob:'Поиск файлов',list:'Просмотр папки',skill:'Чтение инструкции',bash:'Команда терминала',unknown:'Неизвестный инструмент'}
+const phaseLabel=name=>phases[name?.split(':')[0]]||name||'—'
+const toolLabel=name=>tools[name?.replace(/^tool:/,'')]||name||'Неизвестный инструмент'
+const number=n=>Number.isFinite(n)?n.toLocaleString('ru-RU'):'—'
+const taskList=run=>run.queues.flatMap(q=>q.tasks)
+const taskTitle=t=>t.prompt?.trim().split('\n').find(x=>x.trim())?.replace(/^#+\s*/,'').slice(0,150)||t.id
+const project=run=>(run.repo||'').split(/[\\/]/).filter(Boolean).at(-1)||'Проект'
+const runTitle=run=>run.queues.map(q=>q.name).join(' · ')
+const dateLabel=stamp=>Number.isFinite(stamp)?new Date(stamp).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}):'Дата неизвестна'
 function duration(ms) {
-  const sec = Math.max(0,Math.floor(ms/1000))
+  if(!Number.isFinite(ms)) return '—'
+  const sec=Math.max(0,Math.floor(ms/1000))
   return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':')
 }
-function timed(node,start,end) {
-  if (!Number.isFinite(start)) {node.textContent='—';return}
-  node.dataset.start = start
-  if (Number.isFinite(end)) node.dataset.end = end
-  node.classList.add('clock')
+function taskTimes(t) {
+  return [t.started,...(t.timeline??[]).map(p=>p.started),...(t.calls??[]).map(c=>c.started),...(t.results??[]).map(r=>r.started)].filter(Number.isFinite)
 }
-function updateTimers() {
-  const now = Date.now()
-  for (const node of $('monitor').querySelectorAll('[data-start]')) {
-    const ms = Math.max(0,Number(node.dataset.end ?? now)-Number(node.dataset.start))
-    if (node.classList.contains('phase-segment')) {
-      node.style.flexGrow = Math.max(1,ms)
-      node.title = node.dataset.label + ' · ' + duration(ms)
-    } else node.textContent = duration(ms)
+function runStart(run) {
+  const starts=taskList(run).flatMap(taskTimes)
+  return starts.length?Math.min(...starts):undefined
+}
+function callEnd(c) {return c.finished??(Number.isFinite(c.ms)&&Number.isFinite(c.started)?c.started+c.ms:Math.max(c.lastOutputAt??0,c.lastEvent?.at??0,c.started??0))}
+function taskWorkTime(t,live,now=Date.now()) {
+  const intervals=[]
+  let legacy=0
+  const add=(start,end)=>{if(Number.isFinite(start)&&Number.isFinite(end)&&end>=start) intervals.push([start,end])}
+  const active=live&&t.state==='running'&&!t.finished
+  for(const p of t.timeline??[]) {
+    const last=Math.max(p.started,...(t.calls??[]).map(c=>callEnd(c)??0),...(t.results??[]).map(r=>r.finished??0))
+    add(p.started,p.finished??(active?now:Math.min(t.finished??last,last)))
   }
+  for(const c of t.calls??[]) add(c.started,active&&!c.finished&&c.ms===undefined&&c===t.calls.at(-1)?now:callEnd(c))
+  for(const r of t.results??[]) {
+    if(Number.isFinite(r.started)) add(r.started,r.finished??r.started+r.ms)
+    else if(Number.isFinite(r.ms)) legacy+=r.ms
+  }
+  intervals.sort((a,b)=>a[0]-b[0])
+  let start,end,total=legacy
+  for(const [a,b] of intervals) {
+    if(end===undefined||a>end) {if(end!==undefined) total+=end-start;start=a;end=b}
+    else end=Math.max(end,b)
+  }
+  if(end!==undefined) total+=end-start
+  return total
 }
+function runStatus(run,live) {
+  const tasks=taskList(run)
+  if(live) return ['Выполняется','running']
+  if(tasks.some(t=>t.state==='needs_attention')||run.queues.some(q=>q.pushError)) return ['Требует внимания','needs_attention']
+  if(tasks.length&&tasks.every(t=>t.state==='completed')) return ['Завершён','completed']
+  if(tasks.some(t=>t.state==='running'||t.state==='deferred')) return ['Приостановлен','deferred']
+  return ['Ожидает','pending']
+}
+function stateLabel(t,live) {return !live&&t.state==='running'?'Приостановлена':labels[t.state]??t.state}
+function status(parent,label,state) {const n=item(parent,'span',label);n.className='status-pill '+state;return n}
+function clock(parent,fn) {
+  const n=item(parent,'span');n.className='clock'
+  timerRenderers.push(()=>{n.textContent=fn()})
+  return n
+}
+function updateTimers() {for(const render of timerRenderers) render()}
 setInterval(updateTimers,1000)
-function progress(parent,tasks) {
-  const counts = Object.keys(labels).map(state=>[state,tasks.filter(t=>t.state===state).length])
-  const done = counts.find(([s])=>s==='completed')[1]
-  const line = item(parent,'div');line.className='progress-caption'
-  item(line,'strong',done+' / '+tasks.length+' задач · '+(tasks.length?Math.round(done/tasks.length*100):0)+'%')
-  item(line,'small',counts.filter(([s,n])=>n && s!=='completed').map(([s,n])=>labels[s]+': '+n).join(' · '))
-  const bar = item(parent,'div');bar.className='progress-track'
-  bar.setAttribute('role','img');bar.setAttribute('aria-label',line.textContent)
-  for (const [state,n] of counts) if(n) {
-    const segment = item(bar,'div');segment.className='progress-segment '+state
-    segment.style.flexGrow=n;segment.title=labels[state]+': '+n
+function progress(parent,tasks,live) {
+  const done=tasks.filter(t=>t.state==='completed').length
+  const line=item(parent,'div');line.className='progress-caption'
+  item(line,'strong',done+' / '+tasks.length+' задач выполнено · '+(tasks.length?Math.round(done/tasks.length*100):0)+'%')
+  const counts=Object.entries(labels).filter(([s])=>s!=='completed').map(([s,l])=>[s,tasks.filter(t=>t.state===s).length,l])
+  item(line,'small',counts.filter(([,n])=>n).map(([s,n,l])=>(s==='running'&&!live?'Приостановлено':l)+': '+n).join(' · '))
+  const bar=item(parent,'div');bar.className='progress-track';bar.setAttribute('role','img');bar.setAttribute('aria-label',line.textContent)
+  for(const [s,n] of [['completed',done],...counts]) if(n) {const seg=item(bar,'div');seg.className='progress-segment '+(s==='running'&&!live?'deferred':s);seg.style.flexGrow=n}
+}
+function stat(parent,label,value) {
+  const box=item(parent,'div');box.className='metric';item(box,'small',label)
+  return typeof value==='function'?clock(box,value):item(box,'strong',value)
+}
+function commandLabel(run,kind) {
+  const [type,index]=String(kind??'').split(':')
+  const cmd=(type==='setup'?run.setup:type==='format'?run.format:run.checks)?.[index===undefined?-1:Number(index)]
+  return cmd?.length?cmd.slice(0,3).join(' ').slice(0,120):phaseLabel(kind)+(index!==undefined?' №'+(Number(index)+1):'')
+}
+function stageList(parent,run,t,live) {
+  const kind=t.phase?.split(':')[0]||'prepare'
+  const stages=[['prepare','Подготовка'],...(run.plan||t.plan||t.calls?.some(c=>c.role==='plan')?[['plan','Планирование']]:[]),['build',kind==='fix'?'Исправление':'Разработка'],...(run.format?.length||t.results?.some(r=>r.kind?.startsWith('format:'))?[['format','Форматирование']]:[]),['verify','Проверки'],['review','Ревью'],['commit','Коммит']]
+  const stage=kind==='setup'?'prepare':kind==='fix'||kind==='requested'?'build':kind
+  const current=stages.findIndex(([s])=>s===stage)
+  const list=item(parent,'ol');list.className='stage-list'
+  for(const [i,[,label]] of stages.entries()) {
+    const row=item(list,'li')
+    const done=t.state==='completed'||i<current
+    const here=t.state!=='completed'&&i===current
+    row.className=done?'stage-done':here?'stage-current':'stage-pending'
+    item(row,'span',done?'✓':here?'●':'○').className='stage-icon'
+    item(row,'span',label)
+    if(here) item(row,'small',live?'Сейчас':stateLabel(t,false))
   }
 }
-function timeline(parent,t,active) {
-  const data = (t.timeline || []).filter(p=>Number.isFinite(p.started))
-  if (!data.length) return
-  item(parent,'small','Время этапов (включая повторные попытки)')
-  const bar = item(parent,'div');bar.className='timeline-track'
-  const legend = item(parent,'div');legend.className='chart-legend'
-  for (const p of data) {
-    const key=p.name.split(':')[0], label=phaseLabel(p.name)
-    const end=p.finished ?? (active?undefined:Math.max(p.started,t.finished??p.started))
-    const segment=item(bar,'div');segment.className='phase-segment phase-'+key
-    segment.dataset.label=label;timed(segment,p.started,end)
-    const entry=item(legend,'span');entry.className='legend-entry'
-    item(entry,'i').className='phase-'+key
-    item(entry,'span',label+' ')
-    timed(item(entry,'span'),p.started,end)
-  }
+function lastFailure(run,t) {
+  const result=t.results?.findLast(r=>r.code!==0)
+  if(t.lastIssue&&(!t.error||['No progress or repeated changes','Fix budget exhausted'].includes(t.error))) return {title:t.error?errorText(t.error):phaseLabel(t.lastIssue.phase),detail:t.lastIssue.message}
+  if(t.error&&t.state==='needs_attention') return {title:errorText(t.error),command:result?commandLabel(run,result.kind)+' · код '+result.code:'',detail:result?.diagnostic??''}
+  return result?{title:commandLabel(run,result.kind)+' · код '+result.code,detail:result.diagnostic??'Подробности не сохранены предыдущей версией.'}:null
 }
-function callMetrics(parent,c,active,ordinal,contextLimit) {
-  const head=item(parent,'div');head.className='call-heading'
-  item(head,'strong',phaseLabel(c.role) + (ordinal ? ' #' + ordinal : ''))
-  if(c.sessionDecision) {
-    const d=c.sessionDecision
-    const reason={threshold:'достигнут порог',below_threshold:'ниже порога',unknown:'нет надёжной оценки',disabled:'адаптация отключена',no_session:'нет предыдущей сессии'}[d.reason]
-    item(head,'small',(d.fresh?'Новая сессия':'Продолжение сессии')+' · '+reason+(Number.isFinite(d.percent)?' · ~'+d.percent.toFixed(1)+'% / порог '+d.threshold+'%':''))
-  }
-  timed(item(head,'span'),c.started,c.finished??(Number.isFinite(c.ms)?c.started+c.ms:active?undefined:c.lastOutputAt??c.started))
-  item(head,'small','Шагов: '+(c.steps??0))
-  if(c.compactions) item(head,'small','Сжатий в сессии: '+c.compactions.count)
-  if(c.lastTool) item(head,'small','Последний инструмент: '+c.lastTool.name)
-  if(active && c.lastOutputAt) {
-    item(head,'small','С последнего вывода:')
-    timed(item(head,'span'),c.lastOutputAt)
-  }
+function failurePanel(parent,run,t) {
+  const failure=lastFailure(run,t)
+  if(!failure||t.state==='completed') return
+  const box=item(parent,'div');box.className='failure-panel'
+  item(box,'small','Последняя ошибка')
+  item(box,'strong',failure.title)
+  if(failure.command) item(box,'span',failure.command)
+  if(failure.detail) {const d=item(box,'details');d.dataset.key=run.id+':'+t.id+':failure';item(d,'summary','Диагностика');item(d,'pre',failure.detail)}
+}
+function sessionSummary(t) {
+  const known=new Map()
+  for(const c of t.calls??[]) if(c.session) {if(!known.has(c.session)) known.set(c.session,undefined);if(Number.isInteger(c.compactions?.count)) known.set(c.session,c.compactions.count)}
+  const counts=[...known.values()].filter(Number.isInteger)
+  return {sessions:known.size,compactions:counts.length?counts.reduce((a,b)=>a+b,0):null,partial:counts.length<known.size||(t.calls??[]).some(c=>c.session&&!c.compactions&&c===(t.calls??[]).findLast(x=>x.session===c.session))}
+}
+function tokenGrid(parent,c,contextLimit) {
   const sample=c.samples?.at(-1)
   if(sample) {
     const metrics=item(parent,'div');metrics.className='metric-grid'
-    for(const [label,value] of [['Вход',sample.input],['Чтение кэша',sample.cacheRead],['Выход',sample.output]]) {
-      const m=item(metrics,'div');item(m,'small',label);item(m,'strong',number(value))
-    }
-    const samples=c.samples.slice(-24)
-    item(parent,'small','Выходные токены за последние '+samples.length+' шагов')
-    const chart=item(parent,'div');chart.className='token-chart'
-    chart.setAttribute('role','img');chart.setAttribute('aria-label','Выходные токены по шагам: '+samples.map(s=>s.step+': '+number(s.output)).join(', '))
-    const max=Math.max(1,...samples.map(s=>s.output??0))
-    for(const s of samples) {
-      const col=item(chart,'div');col.className='chart-column';col.title='Шаг '+s.step+' · '+number(s.output)+' токенов'
-      const bar=item(col,'div');bar.style.height=(100*(s.output??0)/max)+'%'
-    }
-    if(Number.isFinite(contextLimit) && contextLimit>0 && Number.isFinite(sample.total) && sample.total>0 && sample.total<=contextLimit) {
-      item(parent,'small','Оценка контекста последнего завершённого шага: ~'+(sample.total/contextLimit*100).toFixed(1)+'% ('+number(sample.total)+' / '+number(contextLimit)+'). Не показание KV-кэша.')
-    } else item(parent,'small','Последний завершённый шаг. Заполненность контекста неизвестна.')
+    stat(metrics,'Вход последнего шага',number(sample.input))
+    stat(metrics,'Из кэша',number(sample.cacheRead))
+    stat(metrics,'Сгенерировано за шаг',number(sample.output))
+    if(Number.isFinite(contextLimit)&&contextLimit>0&&Number.isFinite(sample.total)&&sample.total>0&&sample.total<=contextLimit) {
+      item(parent,'small','Оценка занятого контекста: '+(sample.total/contextLimit*100).toFixed(1)+'% · '+number(sample.total)+' из '+number(contextLimit)+' токенов')
+    } else item(parent,'small','Заполненность контекста неизвестна')
+    const samples=c.samples.slice(-24),max=Math.max(1,...samples.map(s=>s.output??0))
+    item(parent,'small','Генерация за последние '+samples.length+' шагов')
+    const chart=item(parent,'div');chart.className='token-chart';chart.setAttribute('role','img');chart.setAttribute('aria-label','Выходные токены по шагам: '+samples.map(s=>s.step+': '+number(s.output)).join(', '))
+    for(const s of samples) {const col=item(chart,'div');col.className='chart-column';col.title='Шаг '+s.step+' · '+number(s.output)+' токенов';item(col,'div').style.height=(100*(s.output??0)/max)+'%'}
   }
-  item(parent,'small','Накопленные токены: '+JSON.stringify(c.tokens??{})+' · '+JSON.stringify(c.tools??{}))
+  const metrics=item(parent,'div');metrics.className='metric-grid'
+  stat(metrics,'Вход за вызов',number(c.tokens?.input))
+  stat(metrics,'Сгенерировано за вызов',number(c.tokens?.output))
+  stat(metrics,'Чтение из кэша',number(c.tokens?.cacheRead))
+  stat(metrics,'Запись в кэш',number(c.tokens?.cacheWrite))
+  if(c.tokens?.reasoning) stat(metrics,'Токены рассуждения',number(c.tokens.reasoning))
+  item(parent,'small','Накопленные значения за вызов, не размер контекста.')
 }
-function compactionSummary(task) {
-  const sessions=new Map(), measured=new Map()
-  for(const c of task.calls??[]) {
-    if(!c.session) continue
-    sessions.set(c.session,c)
-    if(Number.isInteger(c.compactions?.count)) measured.set(c.session,c.compactions.count)
+function callMetrics(parent,c,active,ordinal,contextLimit) {
+  const box=item(parent,'div');box.className='call-card'
+  const head=item(box,'div');head.className='call-heading'
+  item(head,'strong',phaseLabel(c.role)+' №'+ordinal)
+  clock(head,()=>duration((active?Date.now():callEnd(c))-(c.started??NaN)))
+  item(head,'small','Шагов: '+number(c.steps))
+  if(c.session) item(head,'small','Сессия '+c.session.slice(0,12)).title=c.session
+  if(c.sessionDecision) {
+    const d=c.sessionDecision
+    const reason={threshold:'достигнут порог контекста',below_threshold:'ниже порога',unknown:'контекст неизвестен',disabled:'адаптация отключена',no_session:'нет предыдущей сессии'}[d.reason]
+    item(box,'small',(d.fresh?'Новая сессия':'Продолжение сессии')+' · '+(reason??'')+(Number.isFinite(d.percent)?' · '+d.percent.toFixed(1)+'% из '+d.threshold+'%':''))
   }
-  if(!measured.size) return 'Сжатия: нет данных'
-  const total=[...measured.values()].reduce((a,b)=>a+b,0)
-  return 'Сжатия: '+total+([...sessions.values()].some(c=>!c.compactions)?' (частичные данные)':'')+' · после завершённых вызовов'
+  if(c.compactions) item(box,'small','Подтверждённых сжатий в сессии: '+c.compactions.count)
+  tokenGrid(box,c,contextLimit)
+  const actions=item(box,'div');actions.className='tool-counts'
+  for(const [name,count] of Object.entries(c.tools??{})) item(actions,'span',toolLabel(name)+' · '+number(count))
 }
-function taskJournal(parent,t,key) {
+function taskJournal(parent,t,key,run) {
   const logs=[]
-  for(const c of t.calls??[]) {
-    for(const entry of c.journal??[]) logs.push({...entry,role:c.role})
-  }
-  for(const r of t.results??[]) logs.push({at:r.finished,role:r.kind,kind:'check',name:'Код '+r.code,error:r.diagnostic,failed:r.code!==0})
-  if(t.error) logs.push({at:t.finished,kind:'error',role:t.phase,error:t.error})
+  for(const c of t.calls??[]) for(const e of c.journal??[]) logs.push({...e,role:c.role})
+  for(const r of t.results??[]) logs.push({at:r.finished,role:r.kind,kind:'check',name:commandLabel(run,r.kind),code:r.code,error:r.diagnostic,failed:r.code!==0})
+  if(t.error&&t.state!=='deferred') logs.push({at:t.finished,kind:'error',role:t.phase,error:t.error})
   if(!logs.length) return
-  const sorted=logs.sort((a,b)=>(a.at??0)-(b.at??0)), shown=sorted.slice(-200).reverse()
+  const sorted=logs.sort((a,b)=>(b.at??0)-(a.at??0)), shown=sorted.slice(0,200)
   const details=item(parent,'details');details.dataset.key=key;details.className='journal'
   const dropped=(t.calls??[]).reduce((n,c)=>n+(c.journalDropped??0),0)
   item(details,'summary','Журнал действий и ошибок · '+(sorted.length+dropped)+' событий')
   const body=item(details,'div');body.className='journal-body'
   const render=()=>{
-    if(!details.open || body.childNodes.length) return
-    if(dropped+sorted.length-shown.length>0) item(body,'small','Показаны последние '+shown.length+' событий.')
+    if(!details.open||body.childNodes.length) return
+    if(dropped+sorted.length-shown.length>0) item(body,'small','Последние '+shown.length+' событий')
     for(const e of shown) {
-      const row=item(body,'div');row.className='journal-row'+(e.failed || e.kind==='error'?' journal-error':'')
+      const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
-      item(row,'span',[e.kind==='tool'?e.name:e.kind==='check'?'Проверка · '+e.name:'Ошибка',e.file].filter(Boolean).join(' · '))
-      if(e.error) item(row,'pre',e.error)
+      item(row,'span',[e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.file].filter(Boolean).join(' · '))
+      if(e.error) item(row,'pre',errorText(e.error))
     }
   }
   details.addEventListener('toggle',render)
 }
-function report(run, live) {
-  const box = item($('monitor'),'div'); box.className='report-card'
-  item(box,'small',run.repo+' · '+run.model+' · '+run.id)
-  if (live) {
-    button(box,'Пауза',()=>call('pause',{id:run.id}))
-    button(box,'Отложить текущую',()=>call('skip',{id:run.id}))
-  }
-  const tasks=run.queues.flatMap(q=>q.tasks)
-  progress(box,tasks)
-  const activeTask=live && tasks.find(t=>t.state==='running' && !t.finished)
-  if(activeTask) {
-    const current=item(box,'div');current.className='call-heading'
-    item(current,'strong',activeTask.id+' · '+phaseLabel(activeTask.phase))
-    const phase=activeTask.timeline?.at(-1)
-    item(current,'small','Время этапа:')
-    timed(item(current,'span'),phase?.started,phase?.finished)
-  }
-  run.queues.forEach((q,i)=>{
-    const queue=item(box,'details');queue.className='run-queue';queue.dataset.key=run.id+':queue:'+i
-    queue.open=run.queues.length===1 || q.tasks.some(t=>t.state==='running')
-    const summary=item(queue,'summary',q.name)
-    progress(summary,q.tasks)
-    const working=q.tasks.find(t=>t.state==='running')
-    if(live && working) item(summary,'small',working.id+' · '+phaseLabel(working.phase))
-    item(queue,'small',q.branch+(q.pushError?' · Отправка ожидает повтора':''))
-    for (const t of q.tasks) {
-      const task=item(queue,'section');task.className='run-task'
-      const waiting=t.needs.filter(id=>!q.tasks.some(x=>x.id===id && x.state==='completed'))
-      const active=live && t.state==='running' && !t.finished
-      const state=!live && t.state==='running'?'Прервано':labels[t.state]
-      const heading=item(task,'div');heading.className='task-status'
-      item(heading,'strong',t.id)
-      item(heading,'span',state).className='status-label '+t.state
-      if(t.phase && t.state!=='pending') item(heading,'small',phaseLabel(t.phase))
-      if(t.calls?.length) item(heading,'small',compactionSummary(t))
-      if(t.started) timed(item(heading,'span'),t.started,t.finished??(active?undefined:Math.max(t.started,...(t.timeline??[]).map(p=>p.finished??p.started),...(t.calls??[]).map(c=>c.finished??c.lastOutputAt??c.started??0))))
-      if(waiting.length || t.commit || t.error) item(task,'small',[waiting.length?'Ждёт '+waiting.join(', '):'',t.commit?.slice(0,8),t.error].filter(Boolean).join(' · '))
-      if(active) {
-        timeline(task,t,true)
-        const c=t.calls?.at(-1)
-        if(c && !c.finished && c.ms===undefined) callMetrics(task,c,true,t.calls.filter(x=>x.role===c.role).length,run.contextLimit)
-      }
-      taskJournal(task,t,run.id+':'+i+':'+t.id+':journal')
-      if(t.plan) {
-        const plan=item(task,'details');plan.dataset.key=run.id+':'+i+':'+t.id+':plan'
-        item(plan,'summary','План реализации · '+t.plan.length+' символов');item(plan,'p',t.plan)
-      }
-      if(t.work) {
-        const details=item(task,'details');details.dataset.key=run.id+':'+i+':'+t.id
-        item(details,'summary','Отчёт · вызовов '+t.calls.length+' · проверок '+t.results.length)
-        item(details,'small',t.work)
-        if(t.conflict) item(details,'p','Конфликт · '+t.conflict)
-        if(!active) timeline(details,t,false)
-        for(const c of t.calls) {
-          if(active && c===t.calls.at(-1) && !c.finished && c.ms===undefined) continue
-          callMetrics(item(details,'div'),c,false,t.calls.slice(0,t.calls.indexOf(c)+1).filter(x=>x.role===c.role).length,run.contextLimit)
-        }
-        for(const r of t.results) item(details,'p',phaseLabel(r.kind)+' · '+duration(r.ms)+' · код '+r.code)
-      }
-      if(!live && ['needs_attention','deferred'].includes(t.state)) {
-        button(task,'Повторить '+t.id,()=>launch('resume',{id:run.id,retry:{queue:i,id:t.id}}))
-        if($('format').value.trim()) button(task,'Повторить с автоформатированием',()=>resumeWithFormat(run.id,{queue:i,id:t.id}))
-      }
+function taskDetails(parent,run,t,key,live) {
+  taskJournal(parent,t,key+':journal',run)
+  if(t.plan) {const d=item(parent,'details');d.dataset.key=key+':plan';item(d,'summary','План реализации · '+number(t.plan.length)+' символов');item(d,'div',t.plan).className='plan-text';if(t.plan.length===3000) item(d,'small','В старых версиях план мог обрезаться до 3000 символов. Новый запуск сохранит полный план.')}
+  if(t.calls?.length||t.results?.length||t.work) {
+    const d=item(parent,'details');d.dataset.key=key+':technical';item(d,'summary','Токены, сессии и проверки · '+(t.calls?.length??0)+' вызовов / '+(t.results?.length??0)+' команд')
+    const counts=sessionSummary(t)
+    const grid=item(d,'div');grid.className='metric-grid'
+    stat(grid,'Уникальные сессии',counts.sessions||'—')
+    stat(grid,'Подтверждённые сжатия',counts.compactions===null?'Нет данных':counts.compactions+(counts.partial?' (частично)':''))
+    stat(grid,'Всего сгенерировано',number(t.calls?.some(c=>Number.isFinite(c.tokens?.output))?t.calls.reduce((n,c)=>n+(c.tokens?.output??0),0):undefined))
+    const ordinals={}
+    for(const c of t.calls??[]) {
+      const ordinal=ordinals[c.role]=(ordinals[c.role]??0)+1
+      callMetrics(d,c,live&&t.state==='running'&&!t.finished&&!c.finished&&c.ms===undefined&&c===t.calls.at(-1),ordinal,run.contextLimit)
     }
-  })
-  if(!live && run.queues.some(q=>q.pushError || q.tasks.some(t=>t.state!=='completed'))) {
-    button(box,'Продолжить запуск',()=>launch('resume',{id:run.id}))
-    if($('format').value.trim()) button(box,'Продолжить с автоформатированием',()=>resumeWithFormat(run.id))
+    for(const r of t.results??[]) item(d,'p',commandLabel(run,r.kind)+' · '+duration(r.ms)+' · '+(r.code===0?'Успешно':'Ошибка, код '+r.code))
+    if(t.work) item(d,'small','Рабочая папка: '+t.work)
+    if(t.conflict) item(d,'small','Конфликт: '+t.conflict)
   }
 }
-function renderRuns(runs,live) {
-  const open = new Map([...$('monitor').querySelectorAll('details')].map(x=>[x.dataset.key,x.open]))
+function activeCard(parent,run,q,t,live) {
+  const box=item(parent,'section');box.className='active-task'
+  const heading=item(box,'div');heading.className='active-heading'
+  const identification=item(heading,'div');item(identification,'small',(live?'Текущая задача':'Незавершённая задача')+' · '+t.id)
+  item(identification,'h2',taskTitle(t))
+  status(heading,stateLabel(t,live),!live&&t.state==='running'?'deferred':t.state)
+  const latest=t.calls?.at(-1),phase=t.timeline?.at(-1)
+  const metrics=item(box,'div');metrics.className='metric-grid active-metrics'
+  stat(metrics,'Этап',phaseLabel(t.phase))
+  stat(metrics,'Время этапа',()=>phase?duration((phase.finished??(live&&!t.finished?Date.now():t.finished??Math.max(phase.started,...(t.calls??[]).map(callEnd))))-phase.started):'—')
+  stat(metrics,'В работе всего',()=>duration(taskWorkTime(t,live)))
+  const counts=sessionSummary(t)
+  stat(metrics,'Известных сессий',counts.sessions||'—')
+  stat(metrics,'Сжатий контекста',counts.compactions===null?'Нет данных':counts.compactions+(counts.partial?' (частично)':''))
+  stat(metrics,'Сгенерировано токенов',number(t.calls?.some(c=>Number.isFinite(c.tokens?.output))?t.calls.reduce((n,c)=>n+(c.tokens?.output??0),0):undefined))
+  if(latest&&!latest.finished&&latest.ms===undefined&&live&&t.phase===latest.role) {
+    const op=item(box,'div');op.className='current-operation'
+    const ord=t.calls.filter(c=>c.role===latest.role).length
+    item(op,'strong',phaseLabel(latest.role)+' №'+ord)
+    if(latest.lastTool) item(op,'span','Последнее действие: '+toolLabel(latest.lastTool.name))
+    if(latest.lastOutputAt) {item(op,'small','Время без вывода:');clock(op,()=>duration(Date.now()-latest.lastOutputAt))}
+    else item(op,'small','Ожидаем первого вывода модели')
+  } else if(live) item(box,'p','Текущая операция: '+phaseLabel(t.phase))
+  stageList(box,run,t,live)
+  if(t.timeline?.length) {
+    const timing=item(box,'details');timing.dataset.key=run.id+':'+q.branch+':'+t.id+':time'
+    item(timing,'summary','Время по этапам (все попытки)')
+    const chart=item(timing,'div');chart.className='timeline-track'
+    const legend=item(timing,'div');legend.className='chart-legend'
+    const groups=Map.groupBy(t.timeline,p=>p.name.split(':')[0])
+    for(const [name,phases] of groups) {
+      const ms=()=>phases.reduce((n,p)=>n+Math.max(0,(p.finished??(live&&!t.finished?Date.now():t.finished??Math.max(p.started,...(t.calls??[]).map(callEnd))))-p.started),0)
+      const seg=item(chart,'div');seg.className='phase-segment phase-'+name
+      timerRenderers.push(()=>{seg.style.flexGrow=ms();seg.title=phaseLabel(name)+' · '+duration(ms())})
+      const entry=item(legend,'span');entry.className='legend-entry'
+      item(entry,'i').className='phase-'+name;item(entry,'span',phaseLabel(name));clock(entry,()=>duration(ms()))
+    }
+  }
+  failurePanel(box,run,t)
+  taskDetails(box,run,t,run.id+':'+q.branch+':'+t.id,live)
+}
+function retryControls(parent,run,q,t,i,live) {
+  if(live||busy||!['needs_attention','deferred'].includes(t.state)) return
+  const actions=item(parent,'div');actions.className='run-actions'
+  button(actions,'Повторить задачу',()=>launch('resume',{id:run.id,retry:{queue:i,id:t.id}}))
+  if($('format').value.trim()) button(actions,'Повторить с автоформатированием',()=>resumeWithFormat(run.id,{queue:i,id:t.id}))
+}
+function report(run,live) {
+  const box=item($('monitor'),'div');box.className='report-card'
+  const top=item(box,'div');top.className='run-header'
+  const title=item(top,'div');item(title,'h1',runTitle(run)||'Запуск')
+  item(title,'small',project(run)+' · '+dateLabel(runStart(run))+' · '+run.id.slice(0,8))
+  const [s,kind]=runStatus(run,live);status(top,s,kind)
+  const actions=item(top,'div');actions.className='run-actions'
+  if(live) {button(actions,'Пауза',()=>call('pause',{id:run.id})).className='primary';button(actions,'Отложить текущую',()=>call('skip',{id:run.id}))}
+  const all=taskList(run)
+  progress(box,all,live)
+  const overview=item(box,'div');overview.className='run-meta'
+  item(overview,'small','Модель: '+run.model)
+  item(overview,'small','Время работы: ')
+  clock(overview,()=>duration(all.reduce((sum,t)=>sum+taskWorkTime(t,live),0)))
+  const current=all.find(t=>t.state==='running')??all.find(t=>t.state==='needs_attention')
+  if(current) {
+    const q=run.queues.find(q=>q.tasks.includes(current))
+    activeCard(box,run,q,current,live)
+    retryControls(box,run,q,current,run.queues.indexOf(q),live)
+  }
+  const listing=item(box,'section');listing.className='task-list';item(listing,'h2','Задачи очереди')
+  run.queues.forEach((q,i)=>{
+    const group=item(listing,'details');group.className='run-queue';group.dataset.key=run.id+':queue:'+i;group.open=run.queues.length===1||q.tasks.includes(current)
+    const sum=item(group,'summary',q.name+' · '+q.tasks.filter(t=>t.state==='completed').length+' / '+q.tasks.length)
+    item(sum,'small',q.pushError?' · Отправка ожидает повтора':'')
+    for(const t of q.tasks) {
+      const row=item(group,'section');row.className='run-task'
+      const head=item(row,'div');head.className='task-status'
+      const ident=item(head,'div');item(ident,'strong',taskTitle(t));item(ident,'small',t.id)
+      status(head,stateLabel(t,live),!live&&t.state==='running'?'deferred':t.state)
+      if(t.state==='completed') clock(head,()=>duration(taskWorkTime(t,false)))
+      const waiting=t.needs?.filter(id=>!q.tasks.some(x=>x.id===id&&x.state==='completed'))??[]
+      if(waiting.length) item(row,'small','Ждёт: '+waiting.join(', '))
+      if(t.error||t.commit) item(row,'small',[t.error&&errorText(t.error),t.commit&&'Коммит '+t.commit.slice(0,8)].filter(Boolean).join(' · '))
+      if(t!==current) {taskDetails(row,run,t,run.id+':'+q.branch+':'+t.id,live);retryControls(row,run,q,t,i,live)}
+    }
+  })
+  const info=item(box,'details');info.dataset.key=run.id+':run-info';item(info,'summary','Информация о запуске');item(info,'p','Репозиторий: '+run.repo+'\nID: '+run.id+'\nВетки: '+run.queues.map(q=>q.branch).join(', '))
+  if(!live&&!busy&&run.queues.some(q=>q.pushError||q.tasks.some(t=>t.state==='running'||(t.state==='pending'&&(t.needs??[]).every(id=>q.tasks.some(x=>x.id===id&&x.state==='completed')))))) {
+    const footer=item(box,'div');footer.className='run-actions'
+    if($('format').value.trim()&&JSON.stringify(run.format??[])!==JSON.stringify(safeFormat())) button(footer,'Продолжить с автоформатированием',()=>resumeWithFormat(run.id)).className='primary'
+    button(footer,'Продолжить запуск',()=>launch('resume',{id:run.id})).className=footer.children.length===1?'primary':''
+  }
+}
+function safeFormat() {try{return commands($('format').value)}catch{return []}}
+function renderHistory() {
+  const parent=$('monitor')
+  const selected=historyRuns.find(r=>r.id===selectedHistoryId)
+  if(selected) {
+    button(parent,'← К списку запусков',()=>{selectedHistoryId=null;renderRuns()})
+    report(selected,busy&&latestRun?.id===selected.id)
+    return
+  }
+  item(parent,'h1','История запусков')
+  if(!historyRuns.length) {item(parent,'p','Запусков пока нет');return}
+  const list=item(parent,'div');list.className='history-list'
+  const table=item(list,'table'),head=item(table,'thead'),hr=item(head,'tr')
+  for(const label of ['Очередь и проект','Дата запуска','Состояние','Прогресс','Время работы','Действия']) item(hr,'th',label)
+  const tbody=item(table,'tbody')
+  const sorted=[...historyRuns].sort((a,b)=>(runStart(b)??0)-(runStart(a)??0))
+  for(const run of sorted) {
+    const row=item(tbody,'tr');if(selectedHistoryId===run.id) row.className='selected-history'
+    const name=item(row,'td');item(name,'strong',runTitle(run));item(name,'small',project(run)+' · '+run.id.slice(0,8))
+    item(row,'td',dateLabel(runStart(run)))
+    const live=busy&&latestRun?.id===run.id
+    const [label,state]=runStatus(run,live);status(item(row,'td'),label,state)
+    const tasks=taskList(run);item(row,'td',tasks.filter(t=>t.state==='completed').length+' / '+tasks.length)
+    item(row,'td',duration(tasks.reduce((n,t)=>n+taskWorkTime(t,live),0)))
+    const actions=item(row,'td');actions.className='history-actions'
+    button(actions,'Открыть',()=>{selectedHistoryId=run.id;renderRuns();$('monitor').scrollIntoView({block:'start'})})
+    const del=button(actions,'Удалить',async()=>{
+      if(!confirm('Удалить запись о запуске «'+runTitle(run)+'» ('+run.id.slice(0,8)+')? Рабочие папки и ветки сохранятся, продолжить этот запуск будет нельзя.')) return
+      await call('delete-history',run.id)
+      if(selectedHistoryId===run.id) selectedHistoryId=null
+      historyRuns=await call('history');renderRuns()
+    })
+    del.disabled=busy
+  }
+}
+function renderRuns() {
+  const open=new Map([...$('monitor').querySelectorAll('details')].map(x=>[x.dataset.key,x.open]))
+  timerRenderers=[]
   $('monitor').replaceChildren()
-  item($('monitor'),'h1',live?'Текущий запуск':'Запуски')
-  if(!runs.length) item($('monitor'),'p','Запусков пока нет')
-  runs.forEach(run=>report(run,live))
+  if(currentView==='history') renderHistory()
+  else if(latestRun&&busy) report(latestRun,true)
+  else {
+    item($('monitor'),'h1','Текущий запуск')
+    item($('monitor'),'p',busy?'Подготовка запуска…':'Нет активного запуска.')
+    if(!busy) button($('monitor'),'Открыть историю',historyView)
+  }
   for(const d of $('monitor').querySelectorAll('details')) if(open.has(d.dataset.key)) d.open=open.get(d.dataset.key)
   updateTimers()
 }
@@ -384,45 +534,54 @@ function resumeWithFormat(id,retry) {
   if(confirm('Применить команды автоформатирования к существующему запуску?')) return launch('resume',{id,retry,format})
 }
 async function historyView() {
-  switchView('monitor')
-  if (busy) { renderRuns(latestRun ? [latestRun] : [],true); return }
-  const runs = await call('history')
-  if (!busy && currentView==='monitor') renderRuns(runs,false)
+  switchView('history')
+  historyRuns=await call('history')
+  if(busy&&latestRun){const i=historyRuns.findIndex(r=>r.id===latestRun.id);if(i>=0) historyRuns[i]=latestRun;else historyRuns.push(latestRun)}
+  if(currentView==='history') renderRuns()
+}
+function liveView(){
+  switchView('live')
+  renderRuns()
 }
 async function launch(action,data) {
-  if (busy) return
+  if(busy) return
   clearError()
-  busy = true
-  $('start').disabled = true
-  if (action==='start') {
+  busy=true
+  $('start').disabled=true
+  if(action==='start') {
     try {
       await call('validate',data)
-      if (!await saveDraft()) throw Error('Не удалось сохранить черновик. Проверьте сообщение в настройках.')
-    } catch (error) {
-      showError(error); busy = false; $('start').disabled = false; return
+      if(!await saveDraft()) throw Error('Не удалось сохранить черновик. Проверьте сообщение в настройках.')
+    } catch(error) {
+      showError(error);busy=false;$('start').disabled=false;return
     }
   }
-  latestRun = null
-  $('state').textContent = 'Выполняется'
-  switchView('monitor')
-  renderRuns([],true)
+  latestRun=null
+  $('state').textContent='Выполняется'
+  liveView()
   try {
     await call(action,data)
-    $('state').textContent = 'Запуск остановлен'
-    if (currentView==='monitor') {
-      const runs = await call('history'); renderRuns(runs,false)
-    }
-  } catch (error) {
-    $('state').textContent = 'Ошибка запуска'
+    $('state').textContent='Запуск остановлен'
+  } catch(error) {
+    $('state').textContent='Ошибка запуска'
     showError(error)
-    if (!latestRun) switchView('editor')
   } finally {
-    busy = false; $('start').disabled = false
+    busy=false;$('start').disabled=false
+    if(currentView!=='editor'){
+      selectedHistoryId=latestRun?.id??data.id??null
+      await historyView()
+    }
   }
 }
 listen(run=>{
-  latestRun = run
-  if (currentView==='monitor') renderRuns([run],true)
+  latestRun=run
+  if(currentView==='live') renderRuns()
+  else if(currentView==='history') {
+    const i=historyRuns.findIndex(r=>r.id===run.id)
+    if(i>=0) historyRuns[i]=run
+    else historyRuns.push(run)
+    renderRuns()
+  }
 })
 window.onunhandledrejection = e => { showError(e.reason) }
 $('collapse-all').onclick = () => {for(const q of queues) q.collapsed=true;draw();void saveDraft()}
@@ -497,7 +656,8 @@ $('npm-checks').onclick = () => {
   changed()
 }
 $('save').onclick = async () => { if (await saveDraft()) $('save-status').textContent = 'Сохранено' }
-$('history').onclick = historyView
+$('history').onclick = () => {selectedHistoryId=null;return historyView()}
+$('live-tab').onclick = liveView
 $('editor-tab').onclick = () => switchView('editor')
 $('start').onclick = async () => {
   if (busy) return

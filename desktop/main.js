@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'node:path'
 import fs from 'node:fs'
 import { homedir } from 'node:os'
+import { acquireRunLock } from '../src/run-lock.js'
 import { executeRun } from '../src/runner.js'
 import { read, save, prepare, defaultWorkDirectory } from '../src/store.js'
 import { readMarkdownTasks } from '../src/markdown.js'
@@ -72,6 +73,13 @@ export const ready = app.whenReady().then(async () => {
     if (action === 'history') return fs.readdirSync(root).filter(x=>/^[a-f0-9-]{36}\.json$/.test(x))
       .sort((a,b)=>fs.statSync(join(root,b)).mtimeMs-fs.statSync(join(root,a)).mtimeMs)
       .map(x=>read(join(root,x)))
+    if (action === 'delete-history') {
+      if (active) throw Error('A run is already active')
+      if (typeof data !== 'string' || !/^[a-f0-9-]{36}$/.test(data)) throw Error('Invalid run ID')
+      const release = await acquireRunLock(root)
+      try { fs.unlinkSync(file(data)); return true }
+      finally { await release() }
+    }
     if (action === 'pause' || action === 'skip') {
       if (active?.id === data.id) active.controller.abort(action)
       return

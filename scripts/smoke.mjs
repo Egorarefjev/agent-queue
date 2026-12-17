@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog } from 'electron'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, appendFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -111,39 +111,41 @@ async function smoke() {
   await window.webContents.executeJavaScript(`document.getElementById('history').click()`)
   await window.webContents.executeJavaScript(`
     (async()=>{
-      while(!document.querySelector('.run-queue')) await new Promise(resolve=>setTimeout(resolve,25))
+      const wait=async predicate=>{while(!predicate()) await new Promise(resolve=>setTimeout(resolve,25))}
+      await wait(()=>document.querySelector('.history-list tbody tr'))
+      if(document.querySelector('.report-card')) throw Error('History must be compact by default')
+      if(!document.querySelector('.history-list').textContent.includes('Приостановлен')) throw Error('Archived running task looks active')
+      document.querySelector('.history-actions button').click()
+      await wait(()=>document.querySelector('.active-task'))
       if(!document.querySelector('.progress-caption').textContent.includes('50%')) throw Error('Wrong progress')
-      if(!document.querySelector('.run-task:nth-of-type(2)').textContent.includes('Сжатия: 2')) throw Error('Compaction count missing')
+      if(!document.querySelector('.active-metrics').textContent.includes('Сжатий контекста2')) throw Error('Compaction count missing')
       document.querySelector('.journal').open=true
-      while(!document.querySelector('.journal-row')) await new Promise(resolve=>setTimeout(resolve,25))
+      await wait(()=>document.querySelector('.journal-row'))
       if(!document.querySelector('.journal-row').textContent.includes('src/file.js')) throw Error('Tool journal missing path')
-    })()
-  `)
-  await window.webContents.executeJavaScript(`
-    (()=>{
-      const details=document.querySelector('.run-task details')
-      details.open=true
-      if(!document.querySelector('.timeline-track') || !document.querySelector('.token-chart')) throw Error('Missing graphs')
-      const queue=document.querySelector('.run-queue')
-      queue.open=false
-      if(queue.open) throw Error('Queue did not close')
+      if(!document.querySelector('.token-chart') || !document.querySelector('.timeline-track')) throw Error('Missing graphs')
+      if(!document.querySelector('.call-card').textContent.includes('Сгенерировано за вызов20')) throw Error('Token labels missing')
+      busy=true;liveView()
     })()
   `)
   window.webContents.send('progress', run)
   await window.webContents.executeJavaScript(`
     (async()=>{
-      while(!document.querySelector('.call-heading')?.textContent.includes('002')) await new Promise(resolve=>setTimeout(resolve,25))
-      if(document.querySelector('.run-queue').open) throw Error('Collapsed state lost on update')
-      document.querySelector('.run-queue').open=true
-      if(!document.querySelector('.metric-grid').textContent.includes('20')) throw Error('Missing live step metrics')
-      const timer=document.querySelector('.call-heading .clock')
+      while(!document.querySelector('.current-operation')) await new Promise(resolve=>setTimeout(resolve,25))
+      if(!document.querySelector('.current-operation').textContent.includes('Разработка №1')) throw Error('Attempt number missing')
+      const timer=document.querySelector('.current-operation .clock')
       const before=timer.textContent
       const deadline=Date.now()+5000
       while(timer.textContent===before && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100))
       if(timer.textContent===before) throw Error('Live timer not ticking')
+      busy=false
+      await historyView()
     })()
   `)
-  log('Progress overview rendered')
+  const deleted=await window.webContents.executeJavaScript(`window.queue.call('delete-history', '${id}')`)
+  assert.equal(deleted,true)
+  assert.equal(existsSync(join(home,'.agent-queue',id+'.json')),false)
+  assert.equal(existsSync(first),true)
+  log('Active dashboard, history, token labels and safe history deletion verified')
   app.exit(0)
 }
 smoke().catch(error => { log(error.stack || String(error)); app.exit(1) })
