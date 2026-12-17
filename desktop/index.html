@@ -30,6 +30,9 @@
     <label>Исполняемый файл или .cmd<input id="opencodeExecutable" placeholder="opencode из PATH"></label>
     <label>Конфигурация<input id="opencodeConfig" placeholder="Путь к opencode.json"></label>
     <label>Папка данных<input id="opencodeData" placeholder="XDG_DATA_HOME"></label>
+    <label>Размер контекста (токены)<input id="contextLimit" type="number" min="1" step="1" placeholder="Из opencode.json"></label>
+    <label>Новая сессия fix при заполнении, %<input id="fixContextThreshold" type="number" min="0" max="100" step="1" value="70"></label>
+    <p class="hint">0 — отключить. Если размер или последний шаг неизвестны, fix продолжит сессию. Для 256K укажите 262144.</p>
   </div>
   <div class="settings-group">
     <h3>Проверки</h3>
@@ -45,7 +48,7 @@
 <main>
   <div id="error" role="alert" hidden></div>
   <div id="editor">
-    <div class="section-heading"><div><h1>Очереди задач</h1><p id="queue-count" class="hint"></p></div><button id="add">+ Очередь</button></div>
+    <div class="section-heading"><div><h1>Очереди задач</h1><p id="queue-count" class="hint"></p></div><div class="queue-actions compact-actions"><button id="collapse-all">Свернуть все</button><button id="expand-all">Развернуть все</button><button id="add">+ Очередь</button></div></div>
     <div id="queues"></div>
   </div>
   <section id="monitor" hidden></section>

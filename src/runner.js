@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { schedule } from './scheduler.js'
 import { initialize, workspace, publish, sync } from './git.js'
 import { develop } from './workflow.js'
+import { startPhase, finishPhase, recoverPhase } from './telemetry.js'
 import { read, save as write } from './store.js'
 
 export async function executeRun(root, id, {signal = new AbortController().signal, retry, agent, notify} = {}) {
@@ -11,7 +12,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
   const release = await acquireRunLock(root)
   try {
     const run = read(file)
-    const save = () => { write(file,run); notify?.(run) }
+    const save = () => { run.updatedAt = Date.now(); write(file,run); notify?.(run) }
     for (const [i,queue] of run.queues.entries()) {
       signal.throwIfAborted()
       const previous = run.queues[i-1]
@@ -20,6 +21,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
       for (const task of queue.tasks) {
         if (task.intent) publish(run,queue,task,null,save)
         if (task.state === 'running' || (retry?.queue === i && retry.id === task.id && task.state !== 'completed')) {
+          recoverPhase(task)
           task.state = 'pending'
           delete task.error
           if (retry?.fresh) task.session = null
@@ -31,8 +33,8 @@ export async function executeRun(root, id, {signal = new AbortController().signa
         const next = schedule(queue.tasks)
         const task = queue.tasks.find(t => t.id === next.id)
         task.state = 'running'
-        task.phase = 'prepare'
         task.started = Date.now()
+        startPhase(task,'prepare',task.started)
         delete task.finished
         save()
         let tree
@@ -41,15 +43,17 @@ export async function executeRun(root, id, {signal = new AbortController().signa
           tree = await develop({run,task,queue,signal,save}, agent)
           signal.throwIfAborted()
         } catch (error) {
-          if (signal.aborted && signal.reason !== 'skip') throw signal.reason
+          task.finished = Date.now()
+          finishPhase(task,task.finished)
+          if (signal.aborted && signal.reason !== 'skip') { save(); throw signal.reason }
           task.state = signal.aborted ? 'deferred' : 'needs_attention'
           task.error = signal.aborted ? 'Deferred' : (error instanceof SyntaxError ? 'Invalid event data' : String(error.message).split('\n')[0].slice(0,200))
-          task.finished = Date.now()
           save()
           if (signal.aborted) return {skipped:true}
           continue
         }
         task.finished = Date.now()
+        finishPhase(task,task.finished)
         initialize(run,queue,run.base,save)
         publish(run,queue,task,tree,save)
         await sync(run,queue,save)
