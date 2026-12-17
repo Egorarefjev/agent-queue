@@ -14,6 +14,9 @@
 <label>Репозиторий</label><div class="row"><input id="repo" placeholder="Локальный путь"><button id="pick">Выбрать папку</button></div>
 <div class="row"><label>Исходная ветка<input id="base" value="dev"></label>
 <label>Модель OpenCode<input id="model" placeholder="provider/model"></label></div>
+<label>Исполняемый файл или .cmd OpenCode<input id="opencodeExecutable" placeholder="По умолчанию opencode из PATH"></label>
+<label>Конфигурация OpenCode<input id="opencodeConfig" placeholder="Абсолютный путь к opencode.json"></label>
+<label>Папка данных OpenCode<input id="opencodeData" placeholder="XDG_DATA_HOME · необязательно"></label>
 <label>Проверки · одна команда на строку<textarea id="checks" rows="2">node --test</textarea></label>
 <label>Подготовка рабочей копии · необязательно<input id="setup" placeholder="Команда для установки зависимостей"></label>
 <label><input type="checkbox" id="plan"> Планировать перед разработкой</label>
