@@ -3,13 +3,37 @@ import { effectiveSettings, queueSettings, runView, updateRunSettings } from './
 import { acquireRunLock } from './run-lock.js'
 import { join } from 'node:path'
 import { schedule } from './scheduler.js'
-import { initialize, workspace, publish, sync } from './git.js'
+import { git, initialize, workspace, publish, sync } from './git.js'
 import { develop } from './workflow.js'
 import { execute } from './process.js'
 import { checkDiagnostics, diagnostic } from './journal.js'
-import { writeRunReport } from './report.js'
+import { writeRunReport, reportStartedAt } from './report.js'
 import { startPhase, finishPhase, recoverPhase } from './telemetry.js'
 import { read, save as write } from './store.js'
+
+function updateReport(root,run,save) {
+  try {run.reportPath=writeRunReport(runView(root,run));delete run.reportError}
+  catch(error) {run.reportError=diagnostic(error.message,1000)}
+  save()
+}
+
+export async function pushQueue(root,id,index) {
+  if(!/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid run ID')
+  const release=await acquireRunLock(root)
+  try {
+    const file=join(root,id+'.json'),run=read(file),queue=run.queues[index]
+    if(!Number.isInteger(index)||!queue) throw Error('Invalid queue')
+    const settings=effectiveSettings(root,run,queue)
+    if(!queue.branch.startsWith('queue/')||!queue.tip||queue.tip===queue.initial||
+      !queue.tasks.some(t=>t.state==='completed'&&t.commit===queue.tip)) throw Error('No verified commits to push')
+    if(git(settings.repo,'rev-parse','--verify','refs/heads/'+queue.branch)!==queue.tip) throw Error('Queue branch changed externally')
+    run.createdAt??=reportStartedAt(run)
+    const save=()=>{run.updatedAt=Date.now();write(file,run)}
+    await sync(settings,queue,save,{manual:true})
+    updateReport(root,run,save)
+    return runView(root,run)
+  } finally {await release()}
+}
 
 const repoIdentity=repo=>{const resolved=realpathSync.native(repo);return process.platform==='win32'?resolved.toLowerCase():resolved}
 
@@ -17,14 +41,12 @@ export async function executeRun(root, id, {signal = new AbortController().signa
   if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid run ID')
   const file = join(root, id + '.json')
   const release = await acquireRunLock(root)
+  let report
   try {
     const run = read(file)
+    run.createdAt??=reportStartedAt(run)
     const save = () => { run.updatedAt = Date.now(); write(file,run); notify?.(runView(root,run)) }
-    const report = () => {
-      try {run.reportPath=writeRunReport(root,runView(root,run));delete run.reportError}
-      catch(error) {run.reportError=String(error.message).slice(0,200)}
-      save()
-    }
+    report = () => updateReport(root,run,save)
     if(format!==undefined) for (const i of run.queues.keys()) updateRunSettings(root,id,i,{format})
     for (const [i,queue] of run.queues.entries()) {
       signal.throwIfAborted()
@@ -38,8 +60,8 @@ export async function executeRun(root, id, {signal = new AbortController().signa
         let result
         const capture=checkDiagnostics()
         try {result=await execute(options.repo,cmd,{signal,idle:options.idleTimeout,timeout:options.commandTimeout||60000,outputLine:line=>capture.add(line)})}
-        catch(error) {signal.throwIfAborted();queue.preflightError='Preflight '+(j+1)+' failed: '+[diagnostic(error.message,64000),capture.full()].filter(Boolean).join('\n');report();throw Error(queue.preflightError)}
-        if(result.code!==0) {queue.preflightError='Preflight '+(j+1)+' failed: '+capture.full(result.output);report();throw Error(queue.preflightError)}
+        catch(error) {signal.throwIfAborted();queue.preflightError='Preflight '+(j+1)+' failed: '+[diagnostic(error.message,64000),capture.full()].filter(Boolean).join('\n');throw Error(queue.preflightError)}
+        if(result.code!==0) {queue.preflightError='Preflight '+(j+1)+' failed: '+capture.full(result.output);throw Error(queue.preflightError)}
       }
       const predecessor = previous && queueSettings(run,previous)
       const sameRepo = run.chain && predecessor && predecessor.base===options.base &&
@@ -91,7 +113,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
         } catch (error) {
           task.finished = Date.now()
           finishPhase(task,task.finished)
-          if (signal.aborted && signal.reason !== 'skip') { report(); throw signal.reason }
+          if (signal.aborted && signal.reason !== 'skip') { throw signal.reason }
           task.state = signal.aborted ? 'deferred' : 'needs_attention'
           task.error = signal.aborted ? 'Deferred' : (error instanceof SyntaxError ? 'Invalid event data' : diagnostic(String(error.message).split('\n')[0],200))
           if (!signal.aborted) task.errorDetail=diagnostic(error instanceof SyntaxError?'Invalid event data':error.message,64000)
@@ -110,6 +132,9 @@ export async function executeRun(root, id, {signal = new AbortController().signa
     }
     report()
     return {run:runView(root,run)}
+  } catch(error) {
+    report?.()
+    throw error
   } finally {
     await release()
   }

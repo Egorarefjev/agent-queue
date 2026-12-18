@@ -15,6 +15,8 @@ function errorText(error) {
   return String(error?.message ?? error).replace(/^Error invoking remote method 'queue': Error: /,'')
     .replace('Provide at least one check as an argument array','Добавьте хотя бы одну команду проверки в настройках.')
     .replace('Choose a repository, base branch and model','Укажите репозиторий, исходную ветку и модель.')
+    .replace('Expected an absolute path for reportDirectory','Укажите абсолютный путь к папке отчётов.')
+    .replace('No verified commits to push','Нет проверенных коммитов для отправки.')
     .replace('Expected an absolute path for workDirectory','Укажите абсолютный путь к папке рабочих копий.')
     .replace('Each formatter must have exactly one {files} argument','Каждая команда форматирования должна содержать один аргумент {files}.')
     .replace('Invalid context limit','Укажите целое положительное число токенов контекста.')
@@ -67,7 +69,7 @@ function button(parent, text, action) {
   return node
 }
 function config() {
-  const data = {queues}
+  const data = {queues,reportDirectory:$('reportDirectory').value}
   for (const key of fields) data[key] = $(key).type === 'checkbox' ? $(key).checked : $(key).value
   return data
 }
@@ -209,10 +211,10 @@ function parsedSettings(data) {
 }
 function selected() {
   const data = config()
-  return {chain:data.chain,queues:queues.filter(q=>q.selected).map(q=>{
+  return {chain:data.chain,reportDirectory:data.reportDirectory,queues:queues.filter(q=>q.selected).map(q=>{
     const settings=settingsFor(q)
     if(!settings) throw Error('Назначенный профиль не найден: '+q.profile)
-    const {queues:ignored,chain,...values}=parsedSettings({...defaultSettings,...settings})
+    const {queues:ignored,chain,reportDirectory,...values}=parsedSettings({...defaultSettings,...settings})
     return {name:q.name,profile:q.profile||null,settings:values,tasks:q.tasks.map(t=>({id:t.id.trim(),prompt:t.prompt,needs:dependencies(t)}))}
   })}
 }
@@ -528,6 +530,26 @@ function report(run,live) {
     const meta=item(group,'div');meta.className='queue-profile'
     item(meta,'small',(q.profile??'Настройки по умолчанию')+' · '+settings.repo+' · '+settings.model)
     button(meta,'Настройки запуска',()=>editRunSettings(run,i))
+    if(q.tasks.some(t=>t.state==='completed')) button(meta,'Копировать описание PR',async()=>{
+      await call('copy-pr-description',{id:run.id,queue:i});copyFeedback('Описание PR скопировано')
+    })
+    if(q.tip&&q.tip!==q.initial) {
+      const pushed=q.pushed===q.tip
+      const push=button(meta,pushed?'Отправлено':'Отправить ветку (push)',async()=>{
+        if(busy||!confirm('Отправить проверенные коммиты в origin/'+q.branch+'?')) return
+        push.disabled=true
+        try {
+          const updated=await call('push-queue',{id:run.id,queue:i})
+          const index=historyRuns.findIndex(r=>r.id===run.id)
+          if(index>=0) historyRuns[index]=updated
+          if(latestRun?.id===run.id) latestRun=updated
+          renderRuns()
+          if(updated.queues[i].pushError) showError(updated.queues[i].pushError)
+          else copyFeedback('Ветка отправлена')
+        } finally {push.disabled=false}
+      })
+      push.disabled=busy||pushed
+    }
     if(q.pushError) {item(meta,'small',q.pushError);copyError(meta,q.pushError)}
     if(q.preflightError) {item(meta,'small',q.preflightError.split('\n')[0]);copyError(meta,q.preflightError)}
     for(const t of q.tasks) {
@@ -543,9 +565,12 @@ function report(run,live) {
     }
   })
   if(run.reportPath) item(box,'p','Итоговый отчёт: '+run.reportPath)
+  const reportActions=item(box,'div');reportActions.className='run-actions'
+  button(reportActions,'Копировать отчёт',async()=>{await call('copy-report',{id:run.id});copyFeedback('Отчёт скопирован')})
+  button(reportActions,'Открыть папку отчётов',()=>call('open-reports',{id:run.id}))
   if(run.reportError) item(box,'p','Не удалось записать итоговый отчёт: '+run.reportError).className='error-text'
   const info=item(box,'details');info.dataset.key=run.id+':run-info';item(info,'summary','Информация о запуске');item(info,'p','ID: '+run.id+'\nВетки: '+run.queues.map(q=>(q.settings??run).repo+' → '+q.branch).join(', '))
-  if(!live&&!busy&&run.queues.some(q=>q.pushError||q.tasks.some(t=>t.state==='running'||(t.state==='pending'&&(t.needs??[]).every(id=>q.tasks.some(x=>x.id===id&&x.state==='completed')))))) {
+  if(!live&&!busy&&run.queues.some(q=>q.tasks.some(t=>t.state==='running'||(t.state==='pending'&&(t.needs??[]).every(id=>q.tasks.some(x=>x.id===id&&x.state==='completed')))))) {
     const footer=item(box,'div');footer.className='run-actions'
     button(footer,'Продолжить запуск',()=>launch('resume',{id:run.id})).className=footer.children.length===1?'primary':''
   }
@@ -694,6 +719,11 @@ $('pick').onclick = async () => {
   const path = await call('pick')
   if (path) { $('repo').value = path; changed() }
 }
+$('pick-reports').onclick = async () => {
+  const path=await call('pick')
+  if(path) {$('reportDirectory').value=path;changed()}
+}
+$('reportDirectory').addEventListener('input',changed)
 $('pick-work').onclick = async () => {
   const path = await call('pick')
   if (path) { $('workDirectory').value = path; changed() }
@@ -780,6 +810,8 @@ call('load').then(async data=>{
       if (data[key]!==undefined) $(key)[$(key).type==='checkbox'?'checked':'value'] = data[key]
     }
   } else queues = [{name:'',selected:true,tasks:[emptyTask()]}]
+  $('reportDirectory').value=data?.reportDirectory??''
+  $('reportDirectory').placeholder=await call('default-report-directory')
   if (!$('workDirectory').value.trim()) $('workDirectory').value = await call('default-work-directory')
   loaded = true
   $('start').disabled = false

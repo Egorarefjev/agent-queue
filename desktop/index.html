@@ -16,6 +16,12 @@
 <aside id="settings">
   <div class="section-heading"><h2>Настройки по умолчанию</h2><button id="import-config">Импорт JSON</button></div>
   <div class="settings-group">
+    <h3>Отчёты</h3>
+    <label for="reportDirectory">Папка отчётов</label>
+    <div class="input-group"><input id="reportDirectory" placeholder="reports рядом с Agent Queue"><button id="pick-reports" aria-label="Выбрать папку отчётов">Обзор</button></div>
+    <p class="hint">Для новых запусков. Пустое поле — папка reports рядом с программой.</p>
+  </div>
+  <div class="settings-group">
     <h3>Профили проектов</h3>
     <label>Сохранённые профили<select id="profile-select"><option value="">Не выбран</option></select></label>
     <div class="profile-actions"><button id="profile-load">Загрузить для редактирования</button><button id="profile-delete">Удалить</button></div>
@@ -59,7 +65,7 @@
     <p id="checks-hint" class="hint">Одна команда или JSON-массив аргументов на строку.</p>
     <button id="npm-checks">Подставить npm-проверки</button>
     <label class="checkbox"><input type="checkbox" id="plan"> Планировать перед разработкой</label>
-    <label class="checkbox"><input type="checkbox" id="push"> Отправлять коммиты в ветки queue/*</label>
+    <label class="checkbox"><input type="checkbox" id="push"> Автоматически отправлять коммиты в ветки queue/*</label>
   </div>
   <div class="save-panel"><span id="save-status" role="status">Загрузка настроек…</span><button id="save">Сохранить</button></div>
 </aside>
