@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { validateFormat } from './format.js'
+import { configuredContext } from './context.js'
 import { createRun } from './scheduler.js'
 
 export function save(file, value) {
@@ -33,9 +35,19 @@ export function prepare(config) {
   }
   const workDirectory = config.workDirectory?.trim() || defaultWorkDirectory
   if (!path.isAbsolute(workDirectory)) throw Error('Expected an absolute path for workDirectory')
+  const explicitContext = config.contextLimit === undefined || config.contextLimit === '' ? undefined : Number(config.contextLimit)
+  if (explicitContext !== undefined && (!Number.isSafeInteger(explicitContext) || explicitContext <= 0)) throw Error('Invalid context limit')
+  const fixContextThreshold = config.fixContextThreshold === undefined || config.fixContextThreshold === '' ? 70 : Number(config.fixContextThreshold)
+  if (!Number.isInteger(fixContextThreshold) || fixContextThreshold < 0 || fixContextThreshold > 100) throw Error('Invalid fix context threshold')
+  const contextLimit = explicitContext ?? configuredContext(opencodeOptions.opencodeConfig,model)
+  const maxFixAttempts = config.maxFixAttempts === undefined || config.maxFixAttempts === '' ? 3 : Number(config.maxFixAttempts)
+  if (!Number.isInteger(maxFixAttempts) || maxFixAttempts < 1 || maxFixAttempts > 10) throw Error('Invalid fix budget')
+  const preflight = config.preflight ?? []
+  if(!Array.isArray(preflight)||preflight.some(cmd=>!Array.isArray(cmd)||!cmd.length||cmd.some(x=>typeof x!=='string')||!cmd[0].trim())) throw Error('Invalid preflight commands')
   const id = randomUUID()
   return {
     id, repo, base, model, checks, ...opencodeOptions, workDirectory, push: push === true, chain: chain === true,
+    contextLimit, fixContextThreshold, maxFixAttempts, preflight, eslintFix:config.eslintFix===true, format:validateFormat(config.format),
     plan: config.plan === true, setup: config.setup ?? [],
     queues: queues.map(({name, tasks}, i) => {
       const run = createRun(tasks)

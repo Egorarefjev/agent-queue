@@ -9,12 +9,20 @@
 </head><body>
 <header class="topbar">
   <strong>Agent Queue</strong>
-  <nav aria-label="Разделы"><button id="editor-tab" aria-pressed="true">Очереди</button><button id="history" aria-pressed="false">Запуски</button></nav>
+  <nav aria-label="Разделы"><button id="editor-tab" aria-pressed="true">Очереди</button><button id="live-tab" aria-pressed="false">Текущий запуск</button><button id="history" aria-pressed="false">История</button></nav>
   <span id="state" role="status">Готов к работе</span>
 </header>
-<div class="layout">
+<div class="layout" id="layout">
 <aside id="settings">
   <div class="section-heading"><h2>Настройки</h2><button id="import-config">Импорт JSON</button></div>
+  <div class="settings-group">
+    <h3>Профили проектов</h3>
+    <label>Сохранённые профили<select id="profile-select"><option value="">Не выбран</option></select></label>
+    <div class="profile-actions"><button id="profile-load">Применить</button><button id="profile-delete">Удалить</button></div>
+    <label>Название профиля<input id="profile-name" maxlength="80" placeholder="Например, Kladit"></label>
+    <button id="profile-save">Сохранить профиль</button>
+    <p class="hint">Профиль хранит настройки проекта, но не очереди и задачи.</p>
+  </div>
   <div class="settings-group">
     <h3>Проект</h3>
     <label for="repo">Репозиторий</label>
@@ -30,10 +38,20 @@
     <label>Исполняемый файл или .cmd<input id="opencodeExecutable" placeholder="opencode из PATH"></label>
     <label>Конфигурация<input id="opencodeConfig" placeholder="Путь к opencode.json"></label>
     <label>Папка данных<input id="opencodeData" placeholder="XDG_DATA_HOME"></label>
+    <label>Размер контекста (токены)<input id="contextLimit" type="number" min="1" step="1" placeholder="Из opencode.json"></label>
+    <label>Новая сессия fix при заполнении, %<input id="fixContextThreshold" type="number" min="0" max="100" step="1" value="70"></label>
+    <p class="hint">0 — отключить. Если размер или последний шаг неизвестны, fix продолжит сессию. Для 256K укажите 262144.</p>
   </div>
   <div class="settings-group">
     <h3>Проверки</h3>
+    <label>Проверки окружения перед запуском<textarea id="preflight" rows="2" placeholder="Например: git --version"></textarea></label>
+    <p class="hint">Необязательные команды проверки среды. Выполняются в исходном репозитории до работы модели.</p>
+    <label>Максимум попыток исправления<input id="maxFixAttempts" type="number" min="1" max="10" value="3"></label>
     <label>Подготовка рабочей копии<textarea id="setup" rows="2" placeholder="npm ci"></textarea></label>
+    <label>Автоформатирование изменённых файлов<textarea id="format" rows="2" placeholder="Необязательно"></textarea></label>
+    <p class="hint">Один аргумент {files} заменяется списком изменённых файлов. Форматирование выполняется перед проверками.</p>
+    <button id="prettier-format">Подставить Prettier</button>
+    <label class="checkbox"><input type="checkbox" id="eslintFix"> Автоисправление ESLint (локальный ESLint, изменённые файлы)</label>
     <label>Команды проверок<textarea id="checks" rows="5">node --test</textarea></label>
     <p id="checks-hint" class="hint">Одна команда или JSON-массив аргументов на строку.</p>
     <button id="npm-checks">Подставить npm-проверки</button>
@@ -45,11 +63,11 @@
 <main>
   <div id="error" role="alert" hidden></div>
   <div id="editor">
-    <div class="section-heading"><div><h1>Очереди задач</h1><p id="queue-count" class="hint"></p></div><button id="add">+ Очередь</button></div>
+    <div class="section-heading"><div><h1>Очереди задач</h1><p id="queue-count" class="hint"></p></div><div class="queue-actions compact-actions"><button id="collapse-all">Свернуть все</button><button id="expand-all">Развернуть все</button><button id="add">+ Очередь</button></div></div>
     <div id="queues"></div>
   </div>
   <section id="monitor" hidden></section>
-  <div class="run-bar">
+  <div class="run-bar" id="run-bar">
     <label class="checkbox"><input type="checkbox" id="chain"> Связать очереди последовательно</label>
     <button class="primary" id="start" disabled>Запустить выбранные</button>
   </div>

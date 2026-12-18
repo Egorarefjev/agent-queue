@@ -23,6 +23,11 @@ test('OpenCode JSON stream uses stdin and resumes only the developer', async () 
   assert.equal(task.session,'developer')
   assert.equal(task.calls[0].tokens.cacheRead,2)
   assert.equal(task.calls[0].tools['tool:read'],1)
+  assert.equal(task.calls[0].samples[0].input,15)
+  assert.equal(task.calls[0].samples[0].cacheRead,2)
+  assert.equal(task.calls[0].lastTool.name,'read')
+  assert.equal(task.calls[0].lastEvent.kind,'text')
+  assert.ok(task.calls[0].finished >= task.calls[0].started)
 })
 
 test('passes explicit provider config and data directory only to OpenCode', async () => {
@@ -65,4 +70,48 @@ test('Windows launcher receives prompt and flags through cmd', {skip:process.pla
   const run = {queues:[{tasks:[task]}],model:'mock'}
   const result = await opencode({task,run,role:'build',prompt:'hello & world',save(){}},['.\\\\mock.cmd'])
   assert.equal(result,'hello & world|run --format json --model mock --agent build')
+})
+
+test('continuous reasoning still publishes activity before the call ends',async()=>{
+  const task={work:process.cwd(),calls:[]}
+  const run={queues:[{tasks:[task]}],model:'mock'}
+  const script=`
+    const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'developer'}))
+    send('step_start',{})
+    let count=0
+    const timer=setInterval(()=>{
+      send('reasoning',{text:'thinking'})
+      if(++count===15){
+        clearInterval(timer)
+        send('text',{text:'done'})
+        send('step_finish',{tokens:{total:900}})
+      }
+    },200)
+  `
+  let notified=false
+  await opencode({task,run,role:'build',prompt:'hello',save(){
+    const c=task.calls[0]
+    if(c.lastEvent?.kind==='reasoning' && !c.finished) notified=true
+  }},[process.execPath,'-e',script,'--'])
+  assert.ok(notified)
+  assert.equal(task.calls[0].stepOpen,false)
+  assert.equal(task.calls[0].success,true)
+})
+
+test('completed call records explicit session compactions and safe tool metadata',async()=>{
+  const task={work:process.cwd(),calls:[]}
+  const run={queues:[{tasks:[task]}],model:'mock'}
+  const script=`
+    if(process.argv[1]==='session'){
+      console.log(JSON.stringify({info:{id:'ses_mock'},messages:[{type:'compaction',id:'a',status:'completed',summary:'private transcript'}]}))
+    }else{
+      const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'ses_mock'}))
+      send('tool_use',{tool:'read',state:{input:{filePath:'src/file.js'},output:'private file contents'}})
+      send('text',{text:'done'})
+    }
+  `
+  assert.equal(await opencode({task,run,role:'build',prompt:'hello',save(){}},[process.execPath,'-e',script,'--']),'done')
+  assert.equal(task.calls[0].compactions.count,1)
+  assert.equal(task.calls[0].journal[0].name,'read')
+  assert.doesNotMatch(JSON.stringify(task.calls[0]),/private transcript|private file contents/)
 })

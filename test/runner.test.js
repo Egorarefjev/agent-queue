@@ -87,7 +87,7 @@ test('requested checks and review corrections stay within the same task', async 
     if (ctx.task.id === 'other') return agent(ctx)
     roles.push(ctx.role)
     if (roles.length === 1) return 'CHECK 0'
-    if (roles.length === 3) return 'Fix edge case'
+    if (roles.length === 3) return 'Fix edge case\nCHANGES_REQUIRED'
     if (roles.length === 4) {
       fs.writeFileSync(join(ctx.task.work,'extra'),'fixed')
       return 'fixed'
@@ -135,4 +135,71 @@ test('only one process resumes after a crash and a rejected contender cannot unl
   await stopped
   const result = await start({agent})
   assert.ok(result.run.queues[0].tasks.every(task => task.state === 'completed'))
+})
+
+test('retry of an old review-loop failure verifies the existing work and writes a report',async t=>{
+  const {start,file,root}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  save(file,data)
+  await start({agent:async ctx=>{
+    if(ctx.role==='review')return 'No verdict'
+    return agent(ctx)
+  }})
+  const failed=read(file)
+  const task=failed.queues[0].tasks[0]
+  assert.equal(task.state,'needs_attention')
+  assert.equal(task.error,'Ambiguous review verdict')
+  assert.match(fs.readFileSync(join(root,'reports',failed.id+'.md'),'utf8'),/No verdict/)
+  task.error='Fix budget exhausted' // old-version saved report
+  delete task.reviews
+  save(file,failed)
+  const roles=[]
+  await start({retry:{queue:0,id:'a'},agent:async ({role})=>{
+    roles.push(role)
+    return 'No blocking issues. Optional: follow-up.\nAPPROVE'
+  }})
+  const done=read(file)
+  assert.deepEqual(roles,['review'])
+  assert.equal(done.queues[0].tasks[0].state,'completed')
+  const report=fs.readFileSync(done.reportPath,'utf8')
+  assert.match(report,/Optional: follow-up/)
+  assert.match(report,/Коммит:/)
+})
+
+test('preflight failure stops before worktrees or model calls',async t=>{
+  const {start,file,repo}=fixture(t)
+  const data=read(file)
+  data.preflight=[[process.execPath,'-e','console.error("missing tool");process.exit(1)']]
+  save(file,data)
+  await assert.rejects(start({agent:()=>assert.fail('Must not call model')}),/Preflight 1 failed: missing tool/)
+  assert.equal(git(repo,'branch','--format=%(refname:short)'),'dev')
+  assert.ok(read(file).queues[0].tasks.every(t=>t.state==='pending'))
+})
+
+test('retry of old formatting failure fixes existing work rather than rebuilding',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  data.format=[[process.execPath,'-e','const fs=require("node:fs");if(fs.readFileSync(process.argv[1],"utf8")==="bad"){console.error("SyntaxError");process.exit(1)}','--','{files}']]
+  save(file,data)
+  await start({agent:async ctx=>{
+    fs.writeFileSync(join(ctx.task.work,'a'),'bad')
+    throw Error('simulate old formatter failure')
+  }})
+  const saved=read(file),task=saved.queues[0].tasks[0]
+  task.phase='format:0'
+  task.error='Formatting failed; inspect the format step'
+  save(file,saved)
+  const roles=[]
+  await start({retry:{queue:0,id:'a'},agent:async ctx=>{
+    roles.push(ctx.role)
+    if(ctx.role==='fix') {
+      assert.match(ctx.prompt,/SyntaxError/)
+      return agent(ctx)
+    }
+    return 'APPROVE'
+  }})
+  assert.deepEqual(roles,['fix','review'])
+  assert.equal(read(file).queues[0].tasks[0].state,'completed')
 })

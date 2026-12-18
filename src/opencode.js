@@ -1,4 +1,7 @@
 import { execute } from './process.js'
+import { inspectCompactions } from './compactions.js'
+import { diagnostic, recordJournal, toolJournal } from './journal.js'
+import { recordStep } from './telemetry.js'
 
 // Support the previous Windows launcher without enabling a shell for checks.
 // OpenCode receives prompts through stdin, and arguments must be shell-safe.
@@ -10,7 +13,7 @@ export function opencodeInvocation(args, windows = process.platform === 'win32')
   return {args:['cmd.exe','/d','/v:off','/s','/c',args.join(' ')],windowsVerbatimArguments:true}
 }
 
-export async function opencode({run, task, role, prompt, signal, save}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
+export async function opencode({run, task, role, prompt, signal, save, sessionDecision}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
   const write = role === 'build' || role === 'fix'
   const session = write && task.session
   const args = [...command, 'run', '--format', 'json', '--model', run.model,
@@ -27,18 +30,30 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
   const config = run.opencodeConfig || process.env.OPENCODE_CONFIG
   if (config) env.OPENCODE_CONFIG = config
   if (run.opencodeData) env.XDG_DATA_HOME = run.opencodeData
-  const call = {role, started:Date.now(), tools:{}, tokens:{}, steps:0}
+  const call = {role, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
+  if (sessionDecision) call.sessionDecision = sessionDecision
   task.calls.push(call)
-  save()
+  let lastSavedAt = 0
+  function persist() { lastSavedAt = Date.now(); save() }
+  persist()
   let answer = ''
   try {
     const invocation = opencodeInvocation(args)
     const {code} = await execute(task.work, invocation.args, {
       signal, input:prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
+      activity() {
+        const now = Date.now()
+        call.lastOutputAt = now
+        // Track the notification clock separately from the activity clock.
+        if (now-lastSavedAt >= 2000) persist()
+      },
       line(line) {
         if (!line.trim()) return
         const event = JSON.parse(line)
-        if (event.type === 'error') throw Error('OpenCode reported an error')
+        if (event.type === 'error') {
+          recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(event.error?.data?.message??event.error?.name??event.message??'OpenCode reported an error')})
+          throw Error('OpenCode reported an error')
+        }
         const part = event.part || {}
         const id = event.sessionID || part.sessionID
         if (id && !call.session) {
@@ -47,28 +62,44 @@ export async function opencode({run, task, role, prompt, signal, save}, command 
           }
           call.session = id
           if (write) task.session = id
-          save()
+          persist()
         }
         if (id && id !== call.session) throw Error('Session changed')
         if (event.type === 'text') answer += part.text || ''
+        const at = Date.now()
+        call.lastOutputAt = at
         if (event.type === 'tool_use') {
-          const key = 'tool:' + part.tool
+          const tool = typeof part.tool === 'string' ? part.tool.slice(0,80) : 'unknown'
+          const key = 'tool:' + tool
           call.tools[key] = (call.tools[key] || 0) + 1
-        }
-        if (event.type === 'step_finish') {
+          call.lastTool = {name:tool,at}
+          toolJournal(call,part,task.work,at)
+          call.lastEvent = {kind:'tool_use',at}
+          persist()
+        } else if (event.type === 'step_finish') {
           if (++call.steps > 120) throw Error('Step limit exceeded')
-          const tokens = part.tokens || {}
-          for (const [k,v] of Object.entries({...tokens, cacheRead:tokens.cache?.read, cacheWrite:tokens.cache?.write})) {
-            if (typeof v === 'number') call.tokens[k] = (call.tokens[k] || 0) + v
-          }
-          save()
+          call.stepOpen = false
+          recordStep(call,part,at)
+          call.lastEvent = {kind:'step_finish',at}
+          persist()
+        } else if (['step_start','text','reasoning'].includes(event.type)) {
+          call.lastEvent = {kind:event.type,at}
+          if (event.type === 'step_start') call.stepOpen = true
+          if (event.type !== 'reasoning' || at-lastSavedAt >= 2000) persist()
         }
       },
     })
     if (code !== 0 || !call.session || !answer.trim()) throw Error('Incomplete OpenCode response')
+    call.success = true
     return answer.trim()
+  } catch(error) {
+    if(!signal?.aborted && !call.journal?.some(e=>e.kind==='error')) recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(error.message)})
+    throw error
   } finally {
-    call.ms = Date.now() - call.started
-    save()
+    call.finished = Date.now()
+    call.ms = call.finished - call.started
+    persist()
+    const compactions=await inspectCompactions({work:task.work,session:call.session,command,env,signal,invocation:opencodeInvocation})
+    if(compactions) { call.compactions=compactions;persist() }
   }
 }

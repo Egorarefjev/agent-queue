@@ -8,7 +8,7 @@ export function environment() {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => keys.includes(k.toUpperCase())))
 }
 
-export async function execute(cwd, [bin, ...args], { signal, line, env = {}, input, idle = 900000, windowsVerbatimArguments = false } = {}) {
+export async function execute(cwd, [bin, ...args], { signal, line, outputLine, activity, env = {}, input, idle = 900000, windowsVerbatimArguments = false, stdoutLimit, timeout } = {}) {
   signal?.throwIfAborted()
   // npm is commonly a .cmd shim on Windows. Use npm's JS entrypoint instead of a shell.
   if (windows && bin === 'npm' && process.env.npm_execpath?.endsWith('npm-cli.js')) {
@@ -18,7 +18,8 @@ export async function execute(cwd, [bin, ...args], { signal, line, env = {}, inp
   const child = spawn(bin, args, {
     cwd, detached: !windows, windowsHide: true, windowsVerbatimArguments, env: {...environment(), ...env},
   })
-  let output = '', failure, timer
+  let output = '', failure, timer, deadline, stdoutBytes=0
+  const stdoutChunks=[]
   function stop(reason) {
     failure = reason
     if (!child.pid) return
@@ -34,10 +35,24 @@ export async function execute(cwd, [bin, ...args], { signal, line, env = {}, inp
   const abort = () => stop(signal.reason)
   signal?.addEventListener('abort', abort, {once:true})
   reset()
+  if(timeout) deadline=setTimeout(()=>stop(Error('Process time limit exceeded')),timeout)
   for (const stream of [child.stdout, child.stderr]) {
     stream.on('data', chunk => {
       reset()
+      if (activity) {
+        try { activity() } catch (error) { stop(error) }
+      }
+      if(stdoutLimit && stream===child.stdout && !failure) {
+        stdoutBytes+=chunk.length
+        if(stdoutBytes>stdoutLimit) stop(Error('Captured output exceeded limit'))
+        else stdoutChunks.push(chunk)
+      }
       output = (output + chunk.toString()).slice(-5000)
+    })
+  }
+  if (outputLine) for (const stream of [child.stdout,child.stderr]) {
+    createInterface({input:stream,crlfDelay:Infinity}).on('line',value=>{
+      try { outputLine(value) } catch(error) { stop(error) }
     })
   }
   if (line) createInterface({ input: child.stdout }).on('line', value => {
@@ -51,9 +66,10 @@ export async function execute(cwd, [bin, ...args], { signal, line, env = {}, inp
       child.once('close', resolve)
     })
     if (failure) throw failure
-    return {code, output}
+    return {code, output, ...(stdoutLimit?{stdout:Buffer.concat(stdoutChunks).toString('utf8')}:{})}
   } finally {
     clearTimeout(timer)
+    clearTimeout(deadline)
     signal?.removeEventListener('abort', abort)
   }
 }
