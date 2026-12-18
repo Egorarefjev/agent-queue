@@ -8,9 +8,11 @@ const verdicts={APPROVE:'Одобрено',CHANGES_REQUIRED:'Требуются 
 const quoted=text=>diagnostic(text,17000).split(/\r?\n/).map(line=>'> '+line).join('\n')
 
 export function renderReport(run) {
-  const lines=['# Отчёт запуска '+run.id,'','Репозиторий: '+run.repo,'','Модель: '+run.model]
+  const lines=['# Отчёт запуска '+run.id]
   for(const queue of run.queues) {
-    lines.push('','## '+queue.name,'','Ветка: '+queue.branch)
+    const settings=queue.settings??run
+    lines.push('','## '+queue.name,'','Профиль: '+(queue.profile??'Настройки по умолчанию'),'','Репозиторий: '+settings.repo,'','Модель: '+settings.model,'','Ветка: '+queue.branch)
+    if(queue.preflightError)lines.push('',quoted(queue.preflightError))
     for(const task of queue.tasks) {
       lines.push('','### '+task.id,'','Состояние: '+(states[task.state]??task.state))
       if(task.commit) lines.push('','Коммит: '+task.commit)
@@ -19,8 +21,8 @@ export function renderReport(run) {
         lines.push('','**Проверки (все попытки)**','')
         for(const result of task.results) {
           const [kind,index]=result.kind.split(':')
-          const cmd=(kind==='setup'?run.setup:kind==='format'?run.format:run.checks)?.[index===undefined?-1:Number(index)]
-          lines.push('- '+(cmd?diagnostic(cmd.slice(0,3).join(' '),300):result.kind)+': '+(result.code===0?'Успешно':'Ошибка, код '+result.code))
+          const cmd=(kind==='setup'?settings.setup:kind==='format'?settings.format:settings.checks)?.[index===undefined?-1:Number(index)]
+          lines.push('- '+(result.command??(cmd?diagnostic(cmd.slice(0,3).join(' '),300):result.kind))+': '+(result.code===0?'Успешно':'Ошибка, код '+result.code))
         }
       }
       if(task.reviews?.length) {

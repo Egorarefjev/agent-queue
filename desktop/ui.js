@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','preflight','eslintFix','setup','format','checks','plan','chain','push']
+const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','preflight','eslintFix','setup','format','checks','plan','chain','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun, profiles=[]
 const emptyTask = () => ({id:'',prompt:'',after:''})
@@ -36,8 +36,26 @@ function errorText(error) {
     .replace('Output tail:','Конец вывода:')
     .replace('additional diagnostic lines omitted','часть диагностических строк пропущена')
 }
+let copyTimer
+function copyFeedback(message) {
+  $('copy-status').textContent=message;$('copy-status').hidden=false
+  clearTimeout(copyTimer);copyTimer=setTimeout(()=>$('copy-status').hidden=true,2000)
+}
+function copyError(parent,text) {
+  const node=button(parent,'⧉',async()=>{
+    try {
+      await call('copy-error',String(text))
+      node.textContent='✓';node.title='Скопировано';copyFeedback('Скопировано')
+    } catch {
+      node.textContent='!';node.title='Не удалось скопировать';copyFeedback(node.title);node.setAttribute('aria-label',node.title)
+    }
+    setTimeout(()=>{node.textContent='⧉';node.title='Копировать ошибку';node.setAttribute('aria-label',node.title)},2000)
+  })
+  node.className='copy-error';node.title='Копировать ошибку';node.setAttribute('aria-label',node.title)
+}
 function showError(error) {
   $('error').textContent = errorText(error)
+  copyError($('error'),String(error?.message??error))
   $('error').hidden = false
 }
 function clearError() { $('error').hidden = true; $('error').textContent = '' }
@@ -53,6 +71,8 @@ function config() {
   for (const key of fields) data[key] = $(key).type === 'checkbox' ? $(key).checked : $(key).value
   return data
 }
+const defaultSettings = config()
+const settingsFor = q => q.profile ? profiles.find(p=>p.name===q.profile)?.settings : config()
 async function saveDraft() {
   if (!loaded) return false
   const version = ++saveVersion
@@ -79,6 +99,11 @@ function dependencies(task) {
   return task.after.split(',').map(x=>x.trim()).filter(Boolean)
 }
 function refreshValidation() {
+  const defaults=queues.filter(q=>!q.profile).map(q=>q.name||'Без названия')
+  const profileName=$('profile-name').value.trim()
+  const assigned=queues.filter(q=>q.profile===profileName&&profileName).map(q=>q.name||'Без названия')
+  $('settings-scope').textContent='Настройки по умолчанию: '+(defaults.join(', ')||'нет очередей')+
+    (profileName?' · При сохранении профиля «'+profileName+'»: '+(assigned.join(', ')||'нет назначений'):'')
   const count = queues.filter(q=>q.selected).reduce((n,q)=>n+q.tasks.length,0)
   $('queue-count').textContent = 'Выбрано задач: ' + count
   const checksMissing = !$('checks').value.trim()
@@ -94,6 +119,9 @@ function refreshValidation() {
     const missing = [...new Set(q.tasks.flatMap(dependencies).filter(id=>!ids.includes(id)))]
     if (missing.length) issues.push('Нет зависимостей: ' + missing.join(', ') +
       '. Добавьте эти задачи либо удалите связи с уже выполненными задачами.')
+    const settings=settingsFor(q)
+    card.querySelector('.queue-repo').textContent=settings?.repo||'Репозиторий не выбран'
+    if(!settings) issues.push('Назначенный профиль не найден.')
     card.querySelector('.task-error').textContent = issues.join('\n')
   }
 }
@@ -124,6 +152,15 @@ function draw() {
         queues = queues.filter(x=>x!==q); draw(); changed()
       }
     })
+    const assignment=item(card,'div');assignment.className='queue-profile'
+    const label=item(assignment,'label','Профиль очереди')
+    const profile=item(label,'select')
+    item(profile,'option','Настройки по умолчанию').value=''
+    for(const p of profiles) item(profile,'option',p.name).value=p.name
+    if(q.profile&&!profiles.some(p=>p.name===q.profile)) item(profile,'option',q.profile+' (не найден)').value=q.profile
+    profile.value=q.profile??''
+    profile.onchange=()=>{q.profile=profile.value;changed()}
+    item(assignment,'small').className='queue-repo'
     item(card,'p').className = 'task-error'
     const body = item(card,'div'); body.hidden = !!q.collapsed
     const actions = item(body,'div'); actions.className = 'queue-actions'
@@ -167,12 +204,17 @@ function commands(value) {
     } catch { throw Error('Некорректная команда в строке ' + (i+1) + '. Используйте JSON-массив строк или обычную команду.') }
   })
 }
+function parsedSettings(data) {
+  return {...data,setup:commands(data.setup),preflight:commands(data.preflight),format:commands(data.format),checks:commands(data.checks)}
+}
 function selected() {
   const data = config()
-  data.queues = queues.filter(q=>q.selected).map(q=>({
-    name:q.name, tasks:q.tasks.map(t=>({id:t.id.trim(),prompt:t.prompt,needs:dependencies(t)})),
-  }))
-  return {...data,setup:commands(data.setup),preflight:commands(data.preflight),format:commands(data.format),checks:commands(data.checks)}
+  return {chain:data.chain,queues:queues.filter(q=>q.selected).map(q=>{
+    const settings=settingsFor(q)
+    if(!settings) throw Error('Назначенный профиль не найден: '+q.profile)
+    const {queues:ignored,chain,...values}=parsedSettings({...defaultSettings,...settings})
+    return {name:q.name,profile:q.profile||null,settings:values,tasks:q.tasks.map(t=>({id:t.id.trim(),prompt:t.prompt,needs:dependencies(t)}))}
+  })}
 }
 let historyRuns=[], selectedHistoryId=null, timerRenderers=[]
 function switchView(view) {
@@ -196,7 +238,7 @@ const toolLabel=name=>tools[name?.replace(/^tool:/,'')]||name||'Неизвест
 const number=n=>Number.isFinite(n)?n.toLocaleString('ru-RU'):'—'
 const taskList=run=>run.queues.flatMap(q=>q.tasks)
 const taskTitle=t=>t.prompt?.trim().split('\n').find(x=>x.trim())?.replace(/^#+\s*/,'').slice(0,150)||t.id
-const project=run=>(run.repo||'').split(/[\\/]/).filter(Boolean).at(-1)||'Проект'
+const project=run=>[...new Set(run.queues.map(q=>((q.settings??run).repo||'').split(/[\\/]/).filter(Boolean).at(-1)||'Проект'))].join(' · ')
 const runTitle=run=>run.queues.map(q=>q.name).join(' · ')
 const dateLabel=stamp=>Number.isFinite(stamp)?new Date(stamp).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}):'Дата неизвестна'
 function duration(ms) {
@@ -265,7 +307,8 @@ function stat(parent,label,value) {
   const box=item(parent,'div');box.className='metric';item(box,'small',label)
   return typeof value==='function'?clock(box,value):item(box,'strong',value)
 }
-function commandLabel(run,kind) {
+function commandLabel(run,kind,result) {
+  if(result?.command) return result.command
   const [type,index]=String(kind??'').split(':')
   if(kind==='format:eslint') return 'ESLint — автоисправление'
   const cmd=(type==='setup'?run.setup:type==='format'?run.format:run.checks)?.[index===undefined?-1:Number(index)]
@@ -290,15 +333,22 @@ function stageList(parent,run,t,live) {
 function lastFailure(run,t) {
   const result=t.results?.findLast(r=>r.code!==0)
   if(t.lastIssue&&(!t.error||['No progress or repeated changes','Fix budget exhausted','Ambiguous review verdict'].includes(t.error))) return {title:t.error?errorText(t.error):phaseLabel(t.lastIssue.phase),detail:t.lastIssue.message}
-  if(t.error&&t.state==='needs_attention') return {title:errorText(t.error),command:result?commandLabel(run,result.kind)+' · код '+result.code:'',detail:result?.diagnostic??''}
-  return result?{title:commandLabel(run,result.kind)+' · код '+result.code,detail:result.diagnostic??'Подробности не сохранены предыдущей версией.'}:null
+  if(t.error&&t.state==='needs_attention') return {title:errorText(t.error),command:result?commandLabel(run,result.kind,result)+' · код '+result.code:'',detail:result?.diagnostic??''}
+  return result?{title:commandLabel(run,result.kind,result)+' · код '+result.code,detail:result.diagnostic??'Подробности не сохранены предыдущей версией.'}:null
+}
+function taskErrorText(t) {
+  const failed=t.results?.findLast(r=>r.code!==0)
+  const errors=(t.calls?.at(-1)?.journal??[]).filter(e=>e.kind==='error'||e.failed).map(e=>e.error).filter(Boolean)
+  return [t.errorDetail??t.error,t.lastIssue?.message,failed?.command,failed?.detail??failed?.diagnostic,...errors].filter(Boolean).join('\n\n')
 }
 function failurePanel(parent,run,t) {
   const failure=lastFailure(run,t)
   if(!failure||t.state==='completed') return
   const box=item(parent,'div');box.className='failure-panel'
   item(box,'small','Последняя ошибка')
-  item(box,'strong',failure.title)
+  const title=item(box,'div');title.className='error-heading'
+  item(title,'strong',failure.title)
+  copyError(title,taskErrorText(t)||[failure.title,failure.command,failure.detail].filter(Boolean).join('\n'))
   if(failure.command) item(box,'span',failure.command)
   if(failure.detail) {const d=item(box,'details');d.dataset.key=run.id+':'+t.id+':failure';item(d,'summary','Диагностика');item(d,'pre',failure.detail)}
 }
@@ -337,10 +387,11 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   item(head,'strong',phaseLabel(c.role)+' №'+ordinal)
   clock(head,()=>duration((active?Date.now():callEnd(c))-(c.started??NaN)))
   item(head,'small','Шагов: '+number(c.steps))
+  if(c.model) item(head,'small',c.model)
   if(c.session) item(head,'small','Сессия '+c.session.slice(0,12)).title=c.session
   if(c.sessionDecision) {
     const d=c.sessionDecision
-    const reason={threshold:'достигнут порог контекста',below_threshold:'ниже порога',unknown:'контекст неизвестен',disabled:'адаптация отключена',no_session:'нет предыдущей сессии'}[d.reason]
+    const reason={threshold:'достигнут порог контекста',below_threshold:'ниже порога',unknown:'контекст неизвестен',disabled:'адаптация отключена',no_session:'нет предыдущей сессии',model_changed:'модель изменена'}[d.reason]
     item(box,'small',(d.fresh?'Новая сессия':'Продолжение сессии')+' · '+(reason??'')+(Number.isFinite(d.percent)?' · '+d.percent.toFixed(1)+'% из '+d.threshold+'%':''))
   }
   if(c.compactions) item(box,'small','Подтверждённых сжатий в сессии: '+c.compactions.count)
@@ -351,8 +402,9 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
 function taskJournal(parent,t,key,run) {
   const logs=[]
   for(const c of t.calls??[]) for(const e of c.journal??[]) logs.push({...e,role:c.role})
-  for(const r of t.results??[]) logs.push({at:r.finished,role:r.kind,kind:'check',name:commandLabel(run,r.kind),code:r.code,error:r.diagnostic,failed:r.code!==0})
-  if(t.error&&t.state!=='deferred') logs.push({at:t.finished,kind:'error',role:t.phase,error:t.error})
+  for(const r of t.results??[]) logs.push({at:r.finished,role:r.kind,kind:'check',name:commandLabel(run,r.kind,r),code:r.code,error:r.diagnostic,detail:r.detail,failed:r.code!==0})
+  for(const failure of t.failures??[]) logs.push({at:failure.at,role:failure.phase,kind:'error',error:failure.error})
+  if(t.error&&t.state!=='deferred') logs.push({at:t.finished,kind:'error',role:t.phase,error:t.errorDetail??t.error})
   if(!logs.length) return
   const sorted=logs.sort((a,b)=>(b.at??0)-(a.at??0)), shown=sorted.slice(0,200)
   const details=item(parent,'details');details.dataset.key=key;details.className='journal'
@@ -366,7 +418,7 @@ function taskJournal(parent,t,key,run) {
       const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
       item(row,'span',[e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.file].filter(Boolean).join(' · '))
-      if(e.error) item(row,'pre',errorText(e.error))
+      if(e.error) {copyError(row,[e.name,e.code===undefined?'':'Exit '+e.code,e.detail??e.error].filter(Boolean).join('\n'));item(row,'pre',errorText(e.error))}
     }
   }
   details.addEventListener('toggle',render)
@@ -393,9 +445,9 @@ function taskDetails(parent,run,t,key,live) {
     const ordinals={}
     for(const c of t.calls??[]) {
       const ordinal=ordinals[c.role]=(ordinals[c.role]??0)+1
-      callMetrics(d,c,live&&t.state==='running'&&!t.finished&&!c.finished&&c.ms===undefined&&c===t.calls.at(-1),ordinal,run.contextLimit)
+      callMetrics(d,c,live&&t.state==='running'&&!t.finished&&!c.finished&&c.ms===undefined&&c===t.calls.at(-1),ordinal,c.contextLimit??run.contextLimit)
     }
-    for(const r of t.results??[]) item(d,'p',commandLabel(run,r.kind)+' · '+duration(r.ms)+' · '+(r.code===0?'Успешно':'Ошибка, код '+r.code))
+    for(const r of t.results??[]) item(d,'p',commandLabel(run,r.kind,r)+' · '+duration(r.ms)+' · '+(r.code===0?'Успешно':'Ошибка, код '+r.code))
     if(t.work) item(d,'small','Рабочая папка: '+t.work)
     if(t.conflict) item(d,'small','Конфликт: '+t.conflict)
   }
@@ -445,7 +497,7 @@ function retryControls(parent,run,q,t,i,live) {
   if(live||busy||!['needs_attention','deferred'].includes(t.state)) return
   const actions=item(parent,'div');actions.className='run-actions'
   button(actions,'Повторить задачу',()=>launch('resume',{id:run.id,retry:{queue:i,id:t.id}}))
-  if($('format').value.trim()) button(actions,'Повторить с автоформатированием',()=>resumeWithFormat(run.id,{queue:i,id:t.id}))
+
 }
 function report(run,live) {
   const box=item($('monitor'),'div');box.className='report-card'
@@ -458,13 +510,13 @@ function report(run,live) {
   const all=taskList(run)
   progress(box,all,live)
   const overview=item(box,'div');overview.className='run-meta'
-  item(overview,'small','Модель: '+run.model)
+  item(overview,'small','Модели: '+[...new Set(run.queues.map(q=>(q.settings??run).model))].join(' · '))
   item(overview,'small','Время работы: ')
   clock(overview,()=>duration(all.reduce((sum,t)=>sum+taskWorkTime(t,live),0)))
   const current=all.find(t=>t.state==='running')??all.find(t=>t.state==='needs_attention')
   if(current) {
     const q=run.queues.find(q=>q.tasks.includes(current))
-    activeCard(box,run,q,current,live)
+    activeCard(box,{...run,...q.settings},q,current,live)
     retryControls(box,run,q,current,run.queues.indexOf(q),live)
   }
   const listing=item(box,'section');listing.className='task-list';item(listing,'h2','Задачи очереди')
@@ -472,6 +524,12 @@ function report(run,live) {
     const group=item(listing,'details');group.className='run-queue';group.dataset.key=run.id+':queue:'+i;group.open=run.queues.length===1||q.tasks.includes(current)
     const sum=item(group,'summary',q.name+' · '+q.tasks.filter(t=>t.state==='completed').length+' / '+q.tasks.length)
     item(sum,'small',q.pushError?' · Отправка ожидает повтора':'')
+    const settings={...run,...q.settings}
+    const meta=item(group,'div');meta.className='queue-profile'
+    item(meta,'small',(q.profile??'Настройки по умолчанию')+' · '+settings.repo+' · '+settings.model)
+    button(meta,'Настройки запуска',()=>editRunSettings(run,i))
+    if(q.pushError) {item(meta,'small',q.pushError);copyError(meta,q.pushError)}
+    if(q.preflightError) {item(meta,'small',q.preflightError.split('\n')[0]);copyError(meta,q.preflightError)}
     for(const t of q.tasks) {
       const row=item(group,'section');row.className='run-task'
       const head=item(row,'div');head.className='task-status'
@@ -480,20 +538,18 @@ function report(run,live) {
       if(t.state==='completed') clock(head,()=>duration(taskWorkTime(t,false)))
       const waiting=t.needs?.filter(id=>!q.tasks.some(x=>x.id===id&&x.state==='completed'))??[]
       if(waiting.length) item(row,'small','Ждёт: '+waiting.join(', '))
-      if(t.error||t.commit) item(row,'small',[t.error&&errorText(t.error),t.commit&&'Коммит '+t.commit.slice(0,8)].filter(Boolean).join(' · '))
-      if(t!==current) {taskDetails(row,run,t,run.id+':'+q.branch+':'+t.id,live);retryControls(row,run,q,t,i,live)}
+      if(t.error||t.commit) {const line=item(row,'div');item(line,'small',[t.error&&errorText(t.error),t.commit&&'Коммит '+t.commit.slice(0,8)].filter(Boolean).join(' · '));if(t.error)copyError(line,taskErrorText(t))}
+      if(t!==current) {taskDetails(row,settings,t,run.id+':'+q.branch+':'+t.id,live);retryControls(row,run,q,t,i,live)}
     }
   })
   if(run.reportPath) item(box,'p','Итоговый отчёт: '+run.reportPath)
   if(run.reportError) item(box,'p','Не удалось записать итоговый отчёт: '+run.reportError).className='error-text'
-  const info=item(box,'details');info.dataset.key=run.id+':run-info';item(info,'summary','Информация о запуске');item(info,'p','Репозиторий: '+run.repo+'\nID: '+run.id+'\nВетки: '+run.queues.map(q=>q.branch).join(', '))
+  const info=item(box,'details');info.dataset.key=run.id+':run-info';item(info,'summary','Информация о запуске');item(info,'p','ID: '+run.id+'\nВетки: '+run.queues.map(q=>(q.settings??run).repo+' → '+q.branch).join(', '))
   if(!live&&!busy&&run.queues.some(q=>q.pushError||q.tasks.some(t=>t.state==='running'||(t.state==='pending'&&(t.needs??[]).every(id=>q.tasks.some(x=>x.id===id&&x.state==='completed')))))) {
     const footer=item(box,'div');footer.className='run-actions'
-    if($('format').value.trim()&&JSON.stringify(run.format??[])!==JSON.stringify(safeFormat())) button(footer,'Продолжить с автоформатированием',()=>resumeWithFormat(run.id)).className='primary'
     button(footer,'Продолжить запуск',()=>launch('resume',{id:run.id})).className=footer.children.length===1?'primary':''
   }
 }
-function safeFormat() {try{return commands($('format').value)}catch{return []}}
 function renderHistory() {
   const parent=$('monitor')
   const selected=historyRuns.find(r=>r.id===selectedHistoryId)
@@ -542,11 +598,44 @@ function renderRuns() {
   for(const d of $('monitor').querySelectorAll('details')) if(open.has(d.dataset.key)) d.open=open.get(d.dataset.key)
   updateTimers()
 }
-function resumeWithFormat(id,retry) {
-  const format=commands($('format').value)
-  if(!format.length) throw Error('Укажите команду форматирования в настройках.')
-  if(confirm('Применить команды автоформатирования к существующему запуску?')) return launch('resume',{id,retry,format})
+const liveFields=['model','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','setup','preflight','format','checks','eslintFix','plan','push']
+const commandFields=['setup','preflight','format','checks']
+function editRunSettings(run,index) {
+  const q=run.queues[index], settings=q.settings??run
+  const dialog=$('run-settings-dialog'), body=$('run-settings-fields')
+  $('run-settings-title').textContent='Настройки запуска: '+q.name
+  $('run-settings-error').textContent=''
+  body.replaceChildren()
+  item(body,'p',settings.repo+' · '+settings.base)
+  item(body,'p','Изменения применятся к следующим вызовам, проверкам и попыткам исправления. Уже выполняющиеся операции не прерываются. Подготовка — только для ещё не подготовленных рабочих копий; preflight — при следующем запуске очереди.').className='hint'
+  const controls={}
+  for(const key of liveFields) {
+    const source=$(key), label=item(body,'label',[...source.closest('label').childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim())
+    const input=source.cloneNode(false);input.removeAttribute('id');label.append(input)
+    const value=key==='contextLimit'&&Object.hasOwn(settings,'explicitContext')?settings.explicitContext:settings[key]
+    if(input.type==='checkbox')input.checked=!!value
+    else input.value=commandFields.includes(key)?(value??[]).map(cmd=>JSON.stringify(cmd)).join('\n'):value??(key==='contextLimit'?'':defaultSettings[key]??'')
+    const read=()=>input.type==='checkbox'?input.checked:input.value
+    controls[key]={read,initial:read()}
+  }
+  $('run-settings-save').onclick=async()=>{
+    const save=$('run-settings-save');save.disabled=true
+    try {
+      const patch={}
+      for(const [key,{read,initial}] of Object.entries(controls)) {
+        const value=read()
+        if(value!==initial) patch[key]=commandFields.includes(key)?commands(value):value
+      }
+      const updated=await call('update-run-settings',{id:run.id,queue:index,settings:patch})
+      if(latestRun?.id===run.id) latestRun=updated
+      const i=historyRuns.findIndex(r=>r.id===run.id);if(i>=0) historyRuns[i]=updated
+      dialog.close();renderRuns()
+    } catch(error) {$('run-settings-error').textContent=errorText(error)}
+    finally {save.disabled=false}
+  }
+  dialog.showModal()
 }
+$('run-settings-cancel').onclick=()=>$('run-settings-dialog').close()
 async function historyView() {
   switchView('history')
   historyRuns=await call('history')
@@ -621,20 +710,22 @@ $('profile-select').onchange=()=>{
   const name=$('profile-select').value
   $('profile-load').disabled=$('profile-delete').disabled=!name
   $('profile-name').value=name
+  refreshValidation()
 }
+$('profile-name').oninput=refreshValidation
 $('profile-save').onclick=async()=>{
   try {
     const name=$('profile-name').value.trim()
     const exists=profiles.some(p=>p.name===name)
     if(exists && !confirm('Обновить профиль «'+name+'»?')) return
     profiles=await call('save-profile',{name,settings:config(),replace:exists})
-    drawProfiles(name)
+    drawProfiles(name);draw();changed()
   } catch(error) { showError(error) }
 }
 $('profile-load').onclick=()=>{
   const p=profiles.find(p=>p.name===$('profile-select').value)
   if(!p) return
-  for(const key of fields) if(p.settings[key]!==undefined) $(key)[$(key).type==='checkbox'?'checked':'value']=p.settings[key]
+  for(const key of fields) if(key!=='chain') $(key)[$(key).type==='checkbox'?'checked':'value']=p.settings[key]??defaultSettings[key]
   $('format').value=p.settings.format??''
   $('preflight').value=p.settings.preflight??''
   $('eslintFix').checked=p.settings.eslintFix??false
@@ -645,10 +736,11 @@ $('profile-load').onclick=()=>{
 $('profile-delete').onclick=async()=>{
   try {
     const name=$('profile-select').value
+    if(queues.some(q=>q.profile===name)) throw Error('Сначала снимите назначение профиля с очередей.')
     if(!name || !confirm('Удалить профиль «'+name+'»?')) return
     profiles=await call('delete-profile',name)
     $('profile-name').value=''
-    drawProfiles()
+    drawProfiles();draw()
   } catch(error) {showError(error)}
 }
 $('import-config').onclick = async () => {
@@ -693,5 +785,5 @@ call('load').then(async data=>{
   $('start').disabled = false
   $('save-status').textContent = data ? 'Настройки восстановлены' : 'Автосохранение включено'
   draw()
-  try { profiles=await call('profiles');drawProfiles() } catch(error) {showError(error)}
+  try { profiles=await call('profiles');drawProfiles();draw() } catch(error) {showError(error)}
 }).catch(error=>{ $('save-status').textContent = 'Не удалось прочитать черновик'; showError(error) })

@@ -14,14 +14,14 @@
 </header>
 <div class="layout" id="layout">
 <aside id="settings">
-  <div class="section-heading"><h2>Настройки</h2><button id="import-config">Импорт JSON</button></div>
+  <div class="section-heading"><h2>Настройки по умолчанию</h2><button id="import-config">Импорт JSON</button></div>
   <div class="settings-group">
     <h3>Профили проектов</h3>
     <label>Сохранённые профили<select id="profile-select"><option value="">Не выбран</option></select></label>
-    <div class="profile-actions"><button id="profile-load">Применить</button><button id="profile-delete">Удалить</button></div>
+    <div class="profile-actions"><button id="profile-load">Загрузить для редактирования</button><button id="profile-delete">Удалить</button></div>
     <label>Название профиля<input id="profile-name" maxlength="80" placeholder="Например, Kladit"></label>
     <button id="profile-save">Сохранить профиль</button>
-    <p class="hint">Профиль хранит настройки проекта, но не очереди и задачи.</p>
+    <p id="settings-scope" class="hint"></p><p class="hint">Поля ниже используются очередями без профиля и для редактирования профиля. Назначьте сохранённый профиль в карточке очереди. Изменения профиля вступают в силу после сохранения и только для новых запусков.</p>
   </div>
   <div class="settings-group">
     <h3>Проект</h3>
@@ -46,6 +46,9 @@
     <h3>Проверки</h3>
     <label>Проверки окружения перед запуском<textarea id="preflight" rows="2" placeholder="Например: git --version"></textarea></label>
     <p class="hint">Необязательные команды проверки среды. Выполняются в исходном репозитории до работы модели.</p>
+    <label>Без вывода, мс<input id="idleTimeout" type="number" min="1" value="900000"></label>
+    <label>Лимит времени команды, мс (0 — без общего лимита)<input id="commandTimeout" type="number" min="0" value="0"></label>
+    <label>Лимит времени агента, мс (0 — без общего лимита)<input id="agentTimeout" type="number" min="0" value="0"></label>
     <label>Максимум попыток исправления<input id="maxFixAttempts" type="number" min="1" max="10" value="3"></label>
     <label>Подготовка рабочей копии<textarea id="setup" rows="2" placeholder="npm ci"></textarea></label>
     <label>Автоформатирование изменённых файлов<textarea id="format" rows="2" placeholder="Необязательно"></textarea></label>
@@ -68,8 +71,8 @@
   </div>
   <section id="monitor" hidden></section>
   <div class="run-bar" id="run-bar">
-    <label class="checkbox"><input type="checkbox" id="chain"> Связать очереди последовательно</label>
+    <label class="checkbox"><input type="checkbox" id="chain"> Ждать завершения предыдущей очереди (наследовать ветку только в том же проекте и исходной ветке)</label>
     <button class="primary" id="start" disabled>Запустить выбранные</button>
   </div>
 </main>
-</div></body></html>
+</div><dialog id="run-settings-dialog" aria-labelledby="run-settings-title"><h2 id="run-settings-title">Настройки запуска</h2><div id="run-settings-fields"></div><p id="run-settings-error" role="alert"></p><div class="run-actions"><button id="run-settings-cancel">Отмена</button><button id="run-settings-save" class="primary">Сохранить</button></div></dialog><div id="copy-status" role="status" hidden></div></body></html>

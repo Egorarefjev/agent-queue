@@ -8,7 +8,7 @@ export function environment() {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => keys.includes(k.toUpperCase())))
 }
 
-export async function execute(cwd, [bin, ...args], { signal, line, outputLine, activity, env = {}, input, idle = 900000, windowsVerbatimArguments = false, stdoutLimit, timeout } = {}) {
+export async function execute(cwd, [bin, ...args], { signal, line, outputLine, stderrLine, activity, env = {}, input, idle = 900000, windowsVerbatimArguments = false, stdoutLimit, timeout } = {}) {
   signal?.throwIfAborted()
   // npm is commonly a .cmd shim on Windows. Use npm's JS entrypoint instead of a shell.
   if (windows && bin === 'npm' && process.env.npm_execpath?.endsWith('npm-cli.js')) {
@@ -55,6 +55,9 @@ export async function execute(cwd, [bin, ...args], { signal, line, outputLine, a
       try { outputLine(value) } catch(error) { stop(error) }
     })
   }
+  if (stderrLine) createInterface({input:child.stderr,crlfDelay:Infinity}).on('line', value=>{
+    try {stderrLine(value)} catch(error) {stop(error)}
+  })
   if (line) createInterface({ input: child.stdout }).on('line', value => {
     try { line(value) } catch (error) { stop(error) }
   })
