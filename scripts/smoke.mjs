@@ -65,9 +65,41 @@ async function smoke() {
       byId('profile-name').value='Kladit'
       byId('profile-save').click()
       await wait(()=>byId('profile-select').value==='Kladit')
-      byId('model').value='different/model'; byId('model').dispatchEvent(new Event('input'))
-      byId('profile-load').click()
-      if(byId('model').value!=='test/model' || document.querySelectorAll('.task').length!==2) throw Error('Profile changed tasks or failed to restore settings')
+      const switchTo=name=>{
+        byId('profile-select').value=name
+        byId('profile-select').dispatchEvent(new Event('change'))
+      }
+      const changeField=(id,value)=>{
+        byId(id).value=value;byId(id).dispatchEvent(new Event('input'))
+      }
+      // Save another profile with distinct settings, without changing defaults.
+      changeField('profile-name','Agent')
+      changeField('model','different/model')
+      changeField('repo',byId('repo').value+'/agent')
+      changeField('base','feature')
+      changeField('contextLimit','65536')
+      changeField('checks','node --test')
+      byId('push').checked=true;byId('push').dispatchEvent(new Event('input'))
+      byId('profile-save').click()
+      await wait(()=>byId('profile-select').value==='Agent')
+      switchTo('Kladit')
+      if(byId('model').value!=='test/model'||byId('base').value!=='dev'||byId('contextLimit').value!=='262144'||byId('push').checked) throw Error('Profile settings did not switch')
+      switchTo('Agent')
+      if(byId('model').value!=='different/model'||!byId('repo').value.endsWith('/agent')||byId('checks').value!=='node --test'||!byId('push').checked) throw Error('Second profile not restored')
+      if(selected().queues[0].settings.model!=='test/model') throw Error('Viewing a profile changed default queue settings')
+      changeField('model','unsaved/model')
+      if(!byId('profile-notice').textContent.includes('несохранённые')||selected().queues[0].settings.model!=='test/model') throw Error('Unsaved edit leaked into default settings')
+      const confirmOriginal=window.confirm
+      window.confirm=()=>false
+      switchTo('Kladit')
+      if(byId('profile-select').value!=='Agent'||byId('model').value!=='unsaved/model') throw Error('Cancelled switch lost edits')
+      window.confirm=()=>true
+      switchTo('')
+      window.confirm=confirmOriginal
+      if(byId('model').value!=='test/model'||byId('contextLimit').value!=='262144'||document.querySelectorAll('.task').length!==2) throw Error('Default settings or tasks changed')
+      switchTo('Agent')
+      if(byId('model').value!=='different/model') throw Error('Unsaved edit was persisted')
+      switchTo('')
       const checks = byId('checks').value
       byId('checks').value=''; byId('checks').dispatchEvent(new Event('input'))
       byId('start').click()
@@ -76,7 +108,12 @@ async function smoke() {
       byId('checks').value=checks; byId('checks').dispatchEvent(new Event('input'))
       await wait(async()=>{const draft=await window.queue.call('load');return draft?.checks===checks && draft?.queues[0].tasks[0].after==='' && draft?.queues[0].name==='Night' && draft?.queues[0].collapsed===true})
       const assignment=document.querySelector('.queue-profile select')
+      assignment.value='Agent';assignment.dispatchEvent(new Event('change'))
+      if(byId('profile-select').value!=='Agent'||byId('model').value!=='different/model'||selected().queues[0].settings.model!=='different/model') throw Error('Assigned profile not displayed or applied')
       assignment.value='Kladit';assignment.dispatchEvent(new Event('change'))
+      if(byId('profile-select').value!=='Kladit'||byId('model').value!=='test/model') throw Error('Assignment did not display settings')
+      switchTo('Agent')
+      if(selected().queues[0].settings.model!=='test/model') throw Error('Viewing profile changed assigned queue')
       await wait(async()=> (await window.queue.call('load')).queues[0].profile==='Kladit')
       return window.queue.call('load')
     })()
