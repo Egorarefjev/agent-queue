@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, clipboard } from 'electron'
 import { join } from 'node:path'
 import fs from 'node:fs'
 import { homedir } from 'node:os'
@@ -7,7 +7,9 @@ import { executeRun } from '../src/runner.js'
 import { read, save, prepare, defaultWorkDirectory } from '../src/store.js'
 import { readMarkdownTasks } from '../src/markdown.js'
 import { listProfiles, saveProfile, deleteProfile } from '../src/profiles.js'
+import { runView, updateRunSettings, removeRunSettings } from '../src/run-settings.js'
 import { importLegacyConfig } from '../src/legacy-config.js'
+import { diagnostic } from '../src/journal.js'
 
 const root = join(homedir(), '.agent-queue')
 const draft = join(root,'draft.json')
@@ -50,6 +52,7 @@ export const ready = app.whenReady().then(async () => {
   })
   ipcMain.handle('queue',async (event, action, data) => {
     if (event.senderFrame !== window.webContents.mainFrame) throw Error('Unexpected frame')
+    if (action === 'copy-error') { clipboard.writeText(diagnostic(data,256000)); return true }
     if (action === 'pick') return (await dialog.showOpenDialog(window,{properties:['openDirectory']})).filePaths[0]
     if (action === 'default-work-directory') return defaultWorkDirectory
     if (action === 'import-markdown') {
@@ -72,12 +75,16 @@ export const ready = app.whenReady().then(async () => {
     if (action === 'save') return save(draft,data)
     if (action === 'history') return fs.readdirSync(root).filter(x=>/^[a-f0-9-]{36}\.json$/.test(x))
       .sort((a,b)=>fs.statSync(join(root,b)).mtimeMs-fs.statSync(join(root,a)).mtimeMs)
-      .map(x=>read(join(root,x)))
+      .map(x=>runView(root,read(join(root,x))))
+    if (action === 'update-run-settings') {
+      const run=updateRunSettings(root,data.id,data.queue,data.settings)
+      return run
+    }
     if (action === 'delete-history') {
       if (active) throw Error('A run is already active')
       if (typeof data !== 'string' || !/^[a-f0-9-]{36}$/.test(data)) throw Error('Invalid run ID')
       const release = await acquireRunLock(root)
-      try { fs.unlinkSync(file(data)); return true }
+      try { fs.unlinkSync(file(data)); removeRunSettings(root,data); return true }
       finally { await release() }
     }
     if (action === 'pause' || action === 'skip') {

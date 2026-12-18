@@ -16,8 +16,8 @@ export const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 
 export const defaultWorkDirectory = path.resolve(import.meta.dirname,'../worktrees')
 
-export function prepare(config) {
-  const { repo, base, queues, model, checks, push = false, chain = false } = config
+export function prepareSettings(config) {
+  const { repo, base, model, checks, push = false } = config
   if (!path.isAbsolute(repo) || !base || base.startsWith('-') || !model?.trim()) {
     throw Error('Choose a repository, base branch and model')
   }
@@ -25,7 +25,6 @@ export function prepare(config) {
       checks.some(cmd => !Array.isArray(cmd) || !cmd.length || cmd.some(x => typeof x !== 'string'))) {
     throw Error('Provide at least one check as an argument array')
   }
-  if (!Array.isArray(queues) || !queues.length) throw Error('Select queues')
   const opencodeOptions = {}
   for (const key of ['opencodeExecutable','opencodeConfig','opencodeData']) {
     const value = config[key]?.trim()
@@ -35,7 +34,7 @@ export function prepare(config) {
   }
   const workDirectory = config.workDirectory?.trim() || defaultWorkDirectory
   if (!path.isAbsolute(workDirectory)) throw Error('Expected an absolute path for workDirectory')
-  const explicitContext = config.contextLimit === undefined || config.contextLimit === '' ? undefined : Number(config.contextLimit)
+  const explicitContext = config.contextLimit == null || config.contextLimit === '' ? undefined : Number(config.contextLimit)
   if (explicitContext !== undefined && (!Number.isSafeInteger(explicitContext) || explicitContext <= 0)) throw Error('Invalid context limit')
   const fixContextThreshold = config.fixContextThreshold === undefined || config.fixContextThreshold === '' ? 70 : Number(config.fixContextThreshold)
   if (!Number.isInteger(fixContextThreshold) || fixContextThreshold < 0 || fixContextThreshold > 100) throw Error('Invalid fix context threshold')
@@ -44,18 +43,37 @@ export function prepare(config) {
   if (!Number.isInteger(maxFixAttempts) || maxFixAttempts < 1 || maxFixAttempts > 10) throw Error('Invalid fix budget')
   const preflight = config.preflight ?? []
   if(!Array.isArray(preflight)||preflight.some(cmd=>!Array.isArray(cmd)||!cmd.length||cmd.some(x=>typeof x!=='string')||!cmd[0].trim())) throw Error('Invalid preflight commands')
-  const id = randomUUID()
+  const timeouts = {}
+  for (const [key, fallback, min] of [['idleTimeout',900000,1],['commandTimeout',0,0],['agentTimeout',0,0]]) {
+    const value = config[key] === undefined || config[key] === '' ? fallback : Number(config[key])
+    if (!Number.isSafeInteger(value) || value < min || value > 2147483647) throw Error('Invalid timeout: ' + key)
+    timeouts[key] = value
+  }
+  const setup = config.setup ?? []
+  if (!Array.isArray(setup) || setup.some(cmd=>!Array.isArray(cmd)||!cmd.length||cmd.some(x=>typeof x!=='string')||!cmd[0].trim())) throw Error('Invalid setup commands')
   return {
-    id, repo, base, model, checks, ...opencodeOptions, workDirectory, push: push === true, chain: chain === true,
+    repo, base, model, checks, ...opencodeOptions, workDirectory, push: push === true, ...timeouts,
     contextLimit, fixContextThreshold, maxFixAttempts, preflight, eslintFix:config.eslintFix===true, format:validateFormat(config.format),
-    plan: config.plan === true, setup: config.setup ?? [],
-    queues: queues.map(({name, tasks}, i) => {
+    plan: config.plan === true, setup,
+    // Preserve whether the limit was explicitly selected or inferred from the model.
+    explicitContext:explicitContext??null,
+  }
+}
+
+export function prepare(config) {
+  const { queues, chain } = config
+  if (!Array.isArray(queues) || !queues.length) throw Error('Select queues')
+  const id = randomUUID()
+  const defaults = queues.some(q=>!q.settings) ? prepareSettings(config) : {}
+  return structuredClone({
+    id, ...defaults, chain: chain === true,
+    queues: queues.map(({name, tasks, profile, settings}, i) => {
       const run = createRun(tasks)
       if (!name?.trim() || tasks.some(t => !t.prompt?.trim())) throw Error('Missing name or prompt')
       return {
-        name, branch: 'queue/' + id + '-' + (i + 1),
+        name, ...(settings ? {profile, settings:prepareSettings(settings)} : {}), branch: 'queue/' + id + '-' + (i + 1),
         tasks: run.map((t, j) => ({...t, prompt: tasks[j].prompt, calls: [], results: []})),
       }
     }),
-  }
+  })
 }

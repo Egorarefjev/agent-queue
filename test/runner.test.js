@@ -203,3 +203,74 @@ test('retry of old formatting failure fixes existing work rather than rebuilding
   assert.deepEqual(roles,['fix','review'])
   assert.equal(read(file).queues[0].tasks[0].state,'completed')
 })
+
+test('chained queues use independent repositories and profiles, including live edits',async t=>{
+  const {root,repo}=fixture(t)
+  const other=join(root,'other')
+  git(root,'init','-b','main',other)
+  git(other,'config','user.name','Test')
+  git(other,'config','user.email','test@example.org')
+  git(other,'commit','--allow-empty','-m','other base')
+  const defaults={repo,base:'dev',model:'first/model',workDirectory:join(root,'work'),checks:[[process.execPath,'-e','process.exit(0)']]}
+  const config={chain:true,queues:[
+    {name:'first',profile:'First',settings:defaults,tasks:[{id:'one',prompt:'One'}]},
+    {name:'second',profile:'Second',settings:{...defaults,repo:other,base:'main',model:'second/model'},tasks:[{id:'two',prompt:'Two'}]},
+    {name:'third',profile:'Second',settings:{...defaults,repo:other,base:'main',model:'second/model'},tasks:[{id:'three',prompt:'Three'}]},
+  ]}
+  const run=prepare(config),file=join(root,run.id+'.json')
+  config.queues[0].settings.model='changed profile'
+  save(file,run)
+  const {updateRunSettings,runView}=await import('../src/run-settings.js')
+  const models=[]
+  await executeRun(root,run.id,{agent:async ctx=>{
+    models.push([ctx.task.id,ctx.role,ctx.run.model])
+    if(ctx.task.id==='one'&&ctx.role==='build') {
+      updateRunSettings(root,run.id,0,{model:'new/model',maxFixAttempts:5,checks:[[process.execPath,'-e','if(!require("fs").existsSync("one"))process.exit(1)']]})
+      assert.equal(ctx.run.model,'first/model')
+    }
+    return agent(ctx)
+  }})
+  const stored=read(file),[a,b,c]=stored.queues
+  assert.deepEqual(models,[['one','build','first/model'],['one','review','new/model'],['two','build','second/model'],['two','review','second/model'],['three','build','second/model'],['three','review','second/model']])
+  assert.equal(git(repo,'ls-tree','--name-only',a.branch),'one')
+  assert.equal(git(other,'ls-tree','--name-only',b.branch),'two')
+  assert.equal(git(other,'ls-tree','--name-only',c.branch),'three\ntwo')
+  assert.equal(b.initial,git(other,'rev-parse','main'))
+  assert.equal(c.initial,b.tip)
+  assert.equal(runView(root,stored).queues[0].settings.maxFixAttempts,5)
+  assert.equal(stored.queues[0].settings.model,'first/model')
+})
+
+test('increasing exhausted budget from three to five retries existing code with remaining attempts',async t=>{
+  const {start,file,root,run}=fixture(t)
+  const data=read(file),q=data.queues[0]
+  q.tasks.length=1
+  data.push=false
+  data.checks=[[process.execPath,'-e','if(require("fs").readFileSync("a","utf8")!=="5")process.exit(1)']]
+  save(file,data)
+  let fixes=0
+  const roles=[]
+  const changingAgent=async ({task,role})=>{
+    roles.push(role)
+    if(role==='review')return 'APPROVE'
+    if(role==='build')fs.writeFileSync(join(task.work,'a'),'0')
+    else {
+      assert.equal(fs.readFileSync(join(task.work,'a'),'utf8'),String(fixes))
+      fs.writeFileSync(join(task.work,'a'),String(++fixes))
+    }
+    return 'done'
+  }
+  await start({agent:changingAgent})
+  const failed=read(file).queues[0].tasks[0]
+  assert.equal(failed.error,'Fix budget exhausted')
+  assert.equal(failed.fixAttempts,3)
+  const {updateRunSettings}=await import('../src/run-settings.js')
+  updateRunSettings(root,run.id,0,{maxFixAttempts:5})
+  await start({agent:changingAgent,retry:{queue:0,id:'a'}})
+  const done=read(file).queues[0].tasks[0]
+  assert.equal(done.state,'completed')
+  assert.equal(done.work,failed.work)
+  assert.equal(done.fixAttempts,5)
+  assert.ok(done.results.length>failed.results.length)
+  assert.deepEqual(roles,['build','fix','fix','fix','fix','fix','review'])
+})

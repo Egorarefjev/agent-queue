@@ -1,6 +1,6 @@
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
-import { diagnostic, recordJournal, toolJournal } from './journal.js'
+import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from './journal.js'
 import { recordStep } from './telemetry.js'
 
 // Support the previous Windows launcher without enabling a shell for checks.
@@ -30,17 +30,19 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
   const config = run.opencodeConfig || process.env.OPENCODE_CONFIG
   if (config) env.OPENCODE_CONFIG = config
   if (run.opencodeData) env.XDG_DATA_HOME = run.opencodeData
-  const call = {role, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
+  const call = {role, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
   if (sessionDecision) call.sessionDecision = sessionDecision
   task.calls.push(call)
   let lastSavedAt = 0
   function persist() { lastSavedAt = Date.now(); save() }
   persist()
   let answer = ''
+  const stderr=checkDiagnostics()
   try {
     const invocation = opencodeInvocation(args)
     const {code} = await execute(task.work, invocation.args, {
-      signal, input:prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
+      signal, idle:run.idleTimeout, timeout:run.agentTimeout, input:prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
+      stderrLine:line=>stderr.add(line),
       activity() {
         const now = Date.now()
         call.lastOutputAt = now
@@ -51,7 +53,7 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
         if (!line.trim()) return
         const event = JSON.parse(line)
         if (event.type === 'error') {
-          recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(event.error?.data?.message??event.error?.name??event.message??'OpenCode reported an error')})
+          recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(event.error?.data?.message??event.error?.name??event.message??'OpenCode reported an error',64000)})
           throw Error('OpenCode reported an error')
         }
         const part = event.part || {}
@@ -93,7 +95,10 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
     call.success = true
     return answer.trim()
   } catch(error) {
-    if(!signal?.aborted && !call.journal?.some(e=>e.kind==='error')) recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(error.message)})
+    if(!signal?.aborted) {
+      const output=stderr.full()
+      if(output||!call.journal?.some(e=>e.kind==='error')) recordJournal(call,{at:Date.now(),kind:'error',error:[diagnostic(error.message,64000),output].filter(Boolean).join('\n')})
+    }
     throw error
   } finally {
     call.finished = Date.now()

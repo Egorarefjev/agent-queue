@@ -140,3 +140,29 @@ New implementation plans are requested in English, while task prompts and the in
 A nonzero formatter exit is sent to the same bounded fix loop as a failed check, including when a developer requests an intermediate check. Unexpected HEAD changes, protected filenames and out-of-scope formatter edits still stop immediately. Set `maxFixAttempts` (1–10, default 3) to bound regular fix rounds per task attempt; repeated identical trees still stop early. Intermediate requested checks retain their separate limit.
 
 Optional `eslintFix: true` runs the locally installed ESLint with `--fix` on changed JS/TS/Svelte files in the closest workspace with a flat ESLint configuration. It does not install dependencies, and the normal lint command remains mandatory if configured. The option is off by default. Optional `preflight` is an array of argument arrays, e.g. `[["git","--version"],["node","--version"]]`. These user-selected environment checks run in the original repository before worktrees or model calls (also on resume), with a 60-second timeout each. Use read-only probes; they do not prove OS-specific integration tests can pass. New settings are saved with project profiles and new runs. Retrying an older formatting failure rechecks its existing worktree before editing.
+
+### Профили очередей и изменение запущенных очередей
+
+В редакторе каждой очереди назначается сохранённый профиль. Очереди без профиля
+используют поля панели «Настройки по умолчанию». Загрузка профиля в панель нужна
+для редактирования; изменения сохранённого профиля действуют на новые запуски.
+Выбор последовательного выполнения относится ко всему запуску: следующая очередь
+ждёт завершения предыдущей, но наследует её Git-ветку только при совпадении
+локального репозитория и исходной ветки.
+
+В текущем запуске или истории раскройте нужную очередь и нажмите «Настройки
+запуска». Изменения хранятся отдельно от прогресса и действуют после сохранения:
+модель — со следующего обращения к агенту, лимит исправлений — со следующей
+проверки бюджета, команды проверок/форматирования — со следующего цикла проверки.
+Текущая операция не прерывается. Таймауты задаются в миллисекундах (0 для
+отключения общего лимита, не лимита отсутствия вывода). Preflight выполняется
+при следующем входе в очередь, setup — для ещё не подготовленных рабочих копий.
+Репозиторий, исходная ветка, расположение worktree и пути OpenCode неизменяемы.
+Увеличение исчерпанного бюджета и повтор задачи сначала проверяют сохранённые
+изменения, затем расходуют оставшиеся попытки исправления. Для старых запусков
+без счётчика исчерпанный бюджет оценивается по исходной настройке.
+
+Кнопка копирования рядом с ошибкой копирует доступную диагностику, включая
+сохранённый вывод упавших команд (до 64 тыс. символов на проверку, начало и конец
+при переполнении; известные форматы секретов маскируются). Старые записи содержат
+только ранее сохранённые фрагменты.
