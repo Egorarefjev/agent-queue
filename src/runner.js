@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { schedule } from './scheduler.js'
 import { initialize, workspace, publish, sync } from './git.js'
 import { develop } from './workflow.js'
+import { execute } from './process.js'
+import { diagnostic } from './journal.js'
 import { writeRunReport } from './report.js'
 import { startPhase, finishPhase, recoverPhase } from './telemetry.js'
 import { read, save as write } from './store.js'
@@ -21,6 +23,13 @@ export async function executeRun(root, id, {signal = new AbortController().signa
       save()
     }
     if(format!==undefined) {run.format=validateFormat(format);save()}
+    for(const [i,cmd] of (run.preflight??[]).entries()) {
+      signal.throwIfAborted()
+      let result
+      try {result=await execute(run.repo,cmd,{signal,timeout:60000})}
+      catch(error) {signal.throwIfAborted();throw Error('Preflight '+(i+1)+' failed: '+diagnostic(error.message))}
+      if(result.code!==0) throw Error('Preflight '+(i+1)+' failed: '+diagnostic(result.output))
+    }
     for (const [i,queue] of run.queues.entries()) {
       signal.throwIfAborted()
       const previous = run.queues[i-1]
@@ -34,6 +43,8 @@ export async function executeRun(root, id, {signal = new AbortController().signa
         // the existing work before asking a developer to change anything.
         if(retry?.queue===i&&retry.id===task.id&&task.state==='needs_attention'&&task.phase==='review'&&
           ['Ambiguous review verdict','No progress or repeated changes','Fix budget exhausted'].includes(task.error)) verifyExisting.add(task)
+        if(retry?.queue===i&&retry.id===task.id&&task.state==='needs_attention'&&
+          task.phase?.startsWith('format')&&['Formatting failed; inspect the format step','No progress or repeated changes','Fix budget exhausted'].includes(task.error)) verifyExisting.add(task)
         if (task.state === 'running' || (retry?.queue === i && retry.id === task.id && task.state !== 'completed')) {
           recoverPhase(task)
           task.state = 'pending'

@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','setup','format','checks','plan','chain','push']
+const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','preflight','eslintFix','setup','format','checks','plan','chain','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun, profiles=[]
 const emptyTask = () => ({id:'',prompt:'',after:''})
@@ -18,6 +18,7 @@ function errorText(error) {
     .replace('Expected an absolute path for workDirectory','Укажите абсолютный путь к папке рабочих копий.')
     .replace('Each formatter must have exactly one {files} argument','Каждая команда форматирования должна содержать один аргумент {files}.')
     .replace('Invalid context limit','Укажите целое положительное число токенов контекста.')
+    .replace('Invalid fix budget','Укажите от 1 до 10 попыток исправления.')
     .replace('Invalid fix context threshold','Порог новой сессии должен быть от 0 до 100%.')
     .replace('Select queues','Выберите хотя бы одну очередь.')
     .replace('Expected tasks','В выбранной очереди нет задач.')
@@ -171,7 +172,7 @@ function selected() {
   data.queues = queues.filter(q=>q.selected).map(q=>({
     name:q.name, tasks:q.tasks.map(t=>({id:t.id.trim(),prompt:t.prompt,needs:dependencies(t)})),
   }))
-  return {...data,setup:commands(data.setup),format:commands(data.format),checks:commands(data.checks)}
+  return {...data,setup:commands(data.setup),preflight:commands(data.preflight),format:commands(data.format),checks:commands(data.checks)}
 }
 let historyRuns=[], selectedHistoryId=null, timerRenderers=[]
 function switchView(view) {
@@ -266,12 +267,13 @@ function stat(parent,label,value) {
 }
 function commandLabel(run,kind) {
   const [type,index]=String(kind??'').split(':')
+  if(kind==='format:eslint') return 'ESLint — автоисправление'
   const cmd=(type==='setup'?run.setup:type==='format'?run.format:run.checks)?.[index===undefined?-1:Number(index)]
   return cmd?.length?cmd.slice(0,3).join(' ').slice(0,120):phaseLabel(kind)+(index!==undefined?' №'+(Number(index)+1):'')
 }
 function stageList(parent,run,t,live) {
   const kind=t.phase?.split(':')[0]||'prepare'
-  const stages=[['prepare','Подготовка'],...(run.plan||t.plan||t.calls?.some(c=>c.role==='plan')?[['plan','Планирование']]:[]),['build',kind==='fix'?'Исправление':'Разработка'],...(run.format?.length||t.results?.some(r=>r.kind?.startsWith('format:'))?[['format','Форматирование']]:[]),['verify','Проверки'],['review','Ревью'],['commit','Коммит']]
+  const stages=[['prepare','Подготовка'],...(run.plan||t.plan||t.calls?.some(c=>c.role==='plan')?[['plan','Планирование']]:[]),['build',kind==='fix'?'Исправление':'Разработка'],...(run.format?.length||run.eslintFix||t.results?.some(r=>r.kind?.startsWith('format:'))?[['format','Форматирование']]:[]),['verify','Проверки'],['review','Ревью'],['commit','Коммит']]
   const stage=kind==='setup'?'prepare':kind==='fix'||kind==='requested'?'build':kind
   const current=stages.findIndex(([s])=>s===stage)
   const list=item(parent,'ol');list.className='stage-list'
@@ -634,6 +636,9 @@ $('profile-load').onclick=()=>{
   if(!p) return
   for(const key of fields) if(p.settings[key]!==undefined) $(key)[$(key).type==='checkbox'?'checked':'value']=p.settings[key]
   $('format').value=p.settings.format??''
+  $('preflight').value=p.settings.preflight??''
+  $('eslintFix').checked=p.settings.eslintFix??false
+  $('maxFixAttempts').value=p.settings.maxFixAttempts??'3'
   $('profile-name').value=p.name
   changed()
 }

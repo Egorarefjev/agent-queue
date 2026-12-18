@@ -1,5 +1,6 @@
-import { lstatSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { createRequire } from 'node:module'
 import { git, snapshot } from './git.js'
 
 export function validateFormat(value=[]) {
@@ -28,8 +29,30 @@ function batches(files) {
   return result
 }
 
-export async function formatChanges({work,base,commands,runCheck}) {
-  if(!commands?.length) return
+// Only opt-in, locally installed ESLint with a flat config in the worktree.
+function eslintGroups(work,files) {
+  const groups=new Map()
+  for(const name of files) {
+    if(!/\.(?:[cm]?[jt]sx?|svelte)$/i.test(name)) continue
+    let cwd=dirname(join(work,name))
+    while(true) {
+      const config=['eslint.config.js','eslint.config.mjs','eslint.config.cjs','eslint.config.ts','eslint.config.mts','eslint.config.cts'].map(n=>join(cwd,n)).find(existsSync)
+      if(config) {
+        const bin=join(dirname(createRequire(config).resolve('eslint/package.json')),'bin','eslint.js')
+        if(!groups.has(cwd)) groups.set(cwd,{bin,files:[]})
+        groups.get(cwd).files.push(relative(cwd,join(work,name)))
+        break
+      }
+      if(cwd===work) break
+      cwd=dirname(cwd)
+    }
+  }
+  return groups
+}
+
+export async function formatChanges({work,base,commands=[],eslintFix=false,runCheck}) {
+  if(!commands.length&&!eslintFix) return null
+  work=resolve(work)
   validateFormat(commands)
   // Do not reject whitespace before the formatter has had a chance to fix it.
   // Sensitive-file and HEAD checks are still enforced.
@@ -44,11 +67,22 @@ export async function formatChanges({work,base,commands,runCheck}) {
     for(const batch of batches(files)) {
       const args=command.flatMap(arg=>arg==='{files}'?batch:[arg])
       const error=await runCheck(args,'format:'+index)
-      if(error) throw Error('Formatting failed; inspect the format step')
       const after=snapshot(work,base,{checkWhitespace:false})
       if(names(work,before,after).some(name=>!allowed.has(name))) {
         throw Error('Formatter changed files outside the task')
       }
+      if(error) return error
     }
   }
+  if(eslintFix) {
+    for(const [cwd,{bin,files:group}] of eslintGroups(work,files)) {
+      for(const batch of batches(group)) {
+        const error=await runCheck(['node',bin,'--fix','--no-warn-ignored','--',...batch],'format:eslint',cwd)
+        const after=snapshot(work,base,{checkWhitespace:false})
+        if(names(work,before,after).some(name=>!allowed.has(name))) throw Error('Formatter changed files outside the task')
+        if(error) return error
+      }
+    }
+  }
+  return null
 }

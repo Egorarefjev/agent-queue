@@ -32,18 +32,18 @@ export async function develop(ctx, agent = opencode) {
     phase(role)
     return agent({...ctx, role, prompt, sessionDecision})
   }
-  async function check(argv, kind) {
+  async function check(argv, kind, cwd=task.work) {
     phase(kind)
     const started = Date.now()
     const diagnostics=checkDiagnostics()
-    const {code, output} = await execute(task.work, argv, {signal,outputLine:line=>diagnostics.add(line)})
+    const {code, output} = await execute(cwd, argv, {signal,outputLine:line=>diagnostics.add(line)})
     const finished = Date.now()
     const safe = code===0?null:diagnostics.finish(output)
     task.results.push({kind, code, started, finished, ms:finished-started, ...(code===0?{}:{diagnostic:safe})})
     save()
     return code === 0 ? null : 'Command: '+diagnostic(argv.slice(0,3).join(' '),300)+'\nExit ' + code + '\n' + safe
   }
-  const format = () => formatChanges({work:task.work,base:task.base,commands:run.format,runCheck:check})
+  const format = () => formatChanges({work:task.work,base:task.base,commands:run.format,eslintFix:run.eslintFix,runCheck:check})
   if (!task.setup) {
     for (const [i,cmd] of run.setup.entries()) if (await check(cmd,'setup:'+i)) throw Error('Setup failed')
     task.setup = true
@@ -51,36 +51,35 @@ export async function develop(ctx, agent = opencode) {
   }
   if (run.plan && !task.plan) {
     task.plan = await ask('plan', brief +
-      '\nPlan only. Return an actionable implementation plan with relevant file paths, existing components to reuse, ' +
+      '\nPlan only. Write the entire implementation plan in English, regardless of task language. Preserve exact identifiers and localized product strings. Return an actionable implementation plan with relevant file paths, existing components to reuse, ' +
       'contract constraints, edge cases and targeted checks. Keep it focused; for complex tasks aim for 8000–12000 characters ' +
       'if needed. Short plans are fine for simple tasks. Avoid repeating the task text or dumping source code.')
     save()
   }
   const menu = run.checks.map((cmd,i) => [i,...cmd])
   const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan : ''
-  const formatNotice = run.format?.length ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
+  const formatNotice = (run.format?.length || run.eslintFix) ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
   delete task.lastIssue
   let prompt = brief + plan + formatNotice +
     '\nImplement in place. To request a check reply only CHECK <index>. ' +
     JSON.stringify(menu) + '. Otherwise summarize your changes.'
   const seen = new Set()
   let requests = 0
-  for (let attempt = verifyExisting?-1:0; attempt < 4; attempt++) {
+  for (let attempt = verifyExisting?-1:0; attempt <= (run.maxFixAttempts??3)-(verifyExisting?1:0); attempt++) {
     if(attempt>=0) {
       let answer = await ask(attempt||verifyExisting ? 'fix' : 'build', prompt)
       while (/^CHECK \d+$/.test(answer)) {
         const index = Number(answer.slice(6))
         if (++requests > 6 || !run.checks[index]) throw Error('Invalid or repeated check request')
-        await format()
-        const diagnostic = await check(run.checks[index], 'requested:' + index)
+        const diagnostic = await format() || await check(run.checks[index], 'requested:' + index)
         answer = await ask('fix', (diagnostic || 'Check passed') + '\nContinue the same task.')
       }
       task.summary = answer.slice(-1200)
     }
-    await format()
-    phase('verify')
-    const tree = snapshot(task.work, task.base)
-    let issue = tree === git(task.work,'rev-parse',task.base + '^{tree}') ? 'No changes' : null
+    let issue = await format()
+    if(!issue) phase('verify')
+    const tree = snapshot(task.work, task.base,{checkWhitespace:!issue})
+    if(!issue && tree === git(task.work,'rev-parse',task.base + '^{tree}')) issue = 'No changes'
     for (const [i,cmd] of run.checks.entries()) {
       if (issue) break
       issue = await check(cmd, 'verify:' + i)

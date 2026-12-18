@@ -1,8 +1,8 @@
 import { read, save } from './store.js'
 import fs from 'node:fs'
 
-const strings=['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','setup','format','checks']
-const flags=['plan','chain','push']
+const strings=['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','preflight','setup','format','checks']
+const flags=['plan','chain','push','eslintFix']
 
 export function profileSettings(value) {
   const result={}
