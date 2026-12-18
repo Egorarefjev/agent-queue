@@ -1,8 +1,8 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','preflight','eslintFix','setup','format','checks','plan','chain','push']
+const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','preflight','eslintFix','setup','format','checks','plan','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
-let latestRun, profiles=[]
+let latestRun, profiles=[], editingProfile='', draftDefaults, savingProfile=false
 const emptyTask = () => ({id:'',prompt:'',after:''})
 
 function item(parent, tag, text = '') {
@@ -68,13 +68,25 @@ function button(parent, text, action) {
   }
   return node
 }
-function config() {
-  const data = {queues,reportDirectory:$('reportDirectory').value}
-  for (const key of fields) data[key] = $(key).type === 'checkbox' ? $(key).checked : $(key).value
-  return data
+function formSettings() {
+  return Object.fromEntries(fields.map(key=>[key,$(key).type==='checkbox'?$(key).checked:$(key).value]))
 }
-const defaultSettings = config()
+const defaultSettings = formSettings()
+function applySettings(settings) {
+  for(const key of fields) $(key)[$(key).type==='checkbox'?'checked':'value']=settings[key]??defaultSettings[key]
+}
+function config() {
+  return {queues,reportDirectory:$('reportDirectory').value,chain:$('chain').checked,
+    ...(editingProfile?draftDefaults:formSettings())}
+}
 const settingsFor = q => q.profile ? profiles.find(p=>p.name===q.profile)?.settings : config()
+const currentProfile = () => profiles.find(p=>p.name===editingProfile)
+function profileDirty() {
+  const profile=currentProfile()
+  if(!profile) return false
+  const values=formSettings()
+  return fields.some(key=>values[key] !== (profile.settings[key]??defaultSettings[key]))
+}
 async function saveDraft() {
   if (!loaded) return false
   const version = ++saveVersion
@@ -102,10 +114,12 @@ function dependencies(task) {
 }
 function refreshValidation() {
   const defaults=queues.filter(q=>!q.profile).map(q=>q.name||'Без названия')
-  const profileName=$('profile-name').value.trim()
-  const assigned=queues.filter(q=>q.profile===profileName&&profileName).map(q=>q.name||'Без названия')
-  $('settings-scope').textContent='Настройки по умолчанию: '+(defaults.join(', ')||'нет очередей')+
-    (profileName?' · При сохранении профиля «'+profileName+'»: '+(assigned.join(', ')||'нет назначений'):'')
+  const assigned=editingProfile?queues.filter(q=>q.profile===editingProfile).map(q=>q.name||'Без названия'):defaults
+  $('settings-title').textContent=editingProfile?'Настройки: '+editingProfile:'Настройки по умолчанию'
+  $('settings-scope').textContent='Используют эти настройки: '+(assigned.join(', ')||'нет очередей')
+  $('profile-notice').textContent=editingProfile
+    ?(profileDirty()?'Есть несохранённые изменения. Очереди используют сохранённую версию профиля.':'Показаны сохранённые настройки профиля.')
+    :'Изменения настроек по умолчанию сохраняются автоматически.'
   const count = queues.filter(q=>q.selected).reduce((n,q)=>n+q.tasks.length,0)
   $('queue-count').textContent = 'Выбрано задач: ' + count
   const checksMissing = !$('checks').value.trim()
@@ -122,7 +136,7 @@ function refreshValidation() {
     if (missing.length) issues.push('Нет зависимостей: ' + missing.join(', ') +
       '. Добавьте эти задачи либо удалите связи с уже выполненными задачами.')
     const settings=settingsFor(q)
-    card.querySelector('.queue-repo').textContent=settings?.repo||'Репозиторий не выбран'
+    card.querySelector('.queue-repo').textContent=settings?[settings.repo||'Репозиторий не выбран',settings.base,settings.model].filter(Boolean).join(' · '):'Репозиторий не выбран'
     if(!settings) issues.push('Назначенный профиль не найден.')
     card.querySelector('.task-error').textContent = issues.join('\n')
   }
@@ -161,7 +175,13 @@ function draw() {
     for(const p of profiles) item(profile,'option',p.name).value=p.name
     if(q.profile&&!profiles.some(p=>p.name===q.profile)) item(profile,'option',q.profile+' (не найден)').value=q.profile
     profile.value=q.profile??''
-    profile.onchange=()=>{q.profile=profile.value;changed()}
+    profile.onchange=()=>{
+      if(profiles.some(p=>p.name===profile.value)||!profile.value) {
+        if(!selectProfile(profile.value)) {profile.value=q.profile??'';return}
+      }
+      q.profile=profile.value;changed()
+    }
+    button(assignment,'Настройки',()=>selectProfile(q.profile??''))
     item(assignment,'small').className='queue-repo'
     item(card,'p').className = 'task-error'
     const body = item(card,'div'); body.hidden = !!q.collapsed
@@ -728,56 +748,63 @@ $('pick-work').onclick = async () => {
   const path = await call('pick')
   if (path) { $('workDirectory').value = path; changed() }
 }
-function drawProfiles(selection='') {
+function drawProfiles() {
   const select=$('profile-select')
   select.replaceChildren()
-  item(select,'option','Не выбран').value=''
+  item(select,'option','Настройки по умолчанию').value=''
   for(const p of profiles) item(select,'option',p.name).value=p.name
-  select.value=selection
-  $('profile-load').disabled=$('profile-delete').disabled=!select.value
+  select.value=editingProfile
+  $('profile-delete').disabled=!editingProfile
+}
+function selectProfile(name,{discard=false}={}) {
+  const profile=profiles.find(p=>p.name===name)
+  if((name&&!profile)||savingProfile) return false
+  if(name===editingProfile&&!discard) return true
+  if(!discard&&profileDirty()&&!confirm('Отменить несохранённые изменения профиля «'+editingProfile+'»?')) return false
+  if(!editingProfile) draftDefaults=formSettings()
+  editingProfile=name
+  applySettings(profile?.settings??draftDefaults)
+  $('profile-name').value=name
+  drawProfiles()
+  refreshValidation()
+  return true
 }
 $('profile-select').onchange=()=>{
-  const name=$('profile-select').value
-  $('profile-load').disabled=$('profile-delete').disabled=!name
-  $('profile-name').value=name
-  refreshValidation()
+  if(!selectProfile($('profile-select').value)) $('profile-select').value=editingProfile
 }
-$('profile-name').oninput=refreshValidation
 $('profile-save').onclick=async()=>{
+  if(savingProfile) return
+  const name=$('profile-name').value.trim()
+  const exists=profiles.some(p=>p.name===name)
+  if(exists&&name!==editingProfile&&!confirm('Обновить профиль «'+name+'»?')) return
+  savingProfile=true
+  $('profile-save').disabled=true
   try {
-    const name=$('profile-name').value.trim()
-    const exists=profiles.some(p=>p.name===name)
-    if(exists && !confirm('Обновить профиль «'+name+'»?')) return
-    profiles=await call('save-profile',{name,settings:config(),replace:exists})
-    drawProfiles(name);draw();changed()
-  } catch(error) { showError(error) }
-}
-$('profile-load').onclick=()=>{
-  const p=profiles.find(p=>p.name===$('profile-select').value)
-  if(!p) return
-  for(const key of fields) if(key!=='chain') $(key)[$(key).type==='checkbox'?'checked':'value']=p.settings[key]??defaultSettings[key]
-  $('format').value=p.settings.format??''
-  $('preflight').value=p.settings.preflight??''
-  $('eslintFix').checked=p.settings.eslintFix??false
-  $('maxFixAttempts').value=p.settings.maxFixAttempts??'3'
-  $('profile-name').value=p.name
-  changed()
+    profiles=await call('save-profile',{name,settings:formSettings(),replace:exists})
+  } catch(error) {
+    showError(error);return
+  } finally {savingProfile=false;$('profile-save').disabled=false}
+  selectProfile(name,{discard:true})
+  draw();changed()
 }
 $('profile-delete').onclick=async()=>{
+  if(savingProfile) return
   try {
-    const name=$('profile-select').value
+    const name=editingProfile
     if(queues.some(q=>q.profile===name)) throw Error('Сначала снимите назначение профиля с очередей.')
-    if(!name || !confirm('Удалить профиль «'+name+'»?')) return
-    profiles=await call('delete-profile',name)
-    $('profile-name').value=''
-    drawProfiles();draw()
+    if(!name||!confirm('Удалить профиль «'+name+'»?')) return
+    savingProfile=true
+    try {profiles=await call('delete-profile',name)}
+    finally {savingProfile=false}
+    selectProfile('',{discard:true})
+    draw();changed()
   } catch(error) {showError(error)}
 }
 $('import-config').onclick = async () => {
   try {
     const settings = await call('import-config')
     if (!settings) return
-    for (const key of fields) {
+    for (const key of [...fields,'chain']) {
       if (settings[key] === undefined) continue
       $(key)[$(key).type==='checkbox'?'checked':'value'] = settings[key]
     }
@@ -802,11 +829,11 @@ $('start').onclick = async () => {
   if (busy) return
   try { await launch('start',selected()) } catch(error) { showError(error) }
 }
-for (const key of fields) $(key).addEventListener('input',changed)
+for (const key of [...fields,'chain']) $(key).addEventListener('input',changed)
 call('load').then(async data=>{
   if (data) {
     queues = Array.isArray(data.queues) ? data.queues : []
-    for (const key of fields) {
+    for (const key of [...fields,'chain']) {
       if (data[key]!==undefined) $(key)[$(key).type==='checkbox'?'checked':'value'] = data[key]
     }
   } else queues = [{name:'',selected:true,tasks:[emptyTask()]}]

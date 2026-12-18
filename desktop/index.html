@@ -14,20 +14,20 @@
 </header>
 <div class="layout" id="layout">
 <aside id="settings">
-  <div class="section-heading"><h2>Настройки по умолчанию</h2><button id="import-config">Импорт JSON</button></div>
+  <div class="section-heading"><h2 id="settings-title">Настройки по умолчанию</h2><button id="import-config">Импорт JSON</button></div>
   <div class="settings-group">
     <h3>Отчёты</h3>
     <label for="reportDirectory">Папка отчётов</label>
     <div class="input-group"><input id="reportDirectory" placeholder="reports рядом с Agent Queue"><button id="pick-reports" aria-label="Выбрать папку отчётов">Обзор</button></div>
-    <p class="hint">Для новых запусков. Пустое поле — папка reports рядом с программой.</p>
+    <p class="hint">Общая папка для всех профилей. Пустое поле — reports рядом с программой.</p>
   </div>
   <div class="settings-group">
     <h3>Профили проектов</h3>
-    <label>Сохранённые профили<select id="profile-select"><option value="">Не выбран</option></select></label>
-    <div class="profile-actions"><button id="profile-load">Загрузить для редактирования</button><button id="profile-delete">Удалить</button></div>
+    <label>Сохранённые профили<select id="profile-select"><option value="">Настройки по умолчанию</option></select></label>
+    <div class="profile-actions"><button id="profile-delete">Удалить профиль</button></div>
     <label>Название профиля<input id="profile-name" maxlength="80" placeholder="Например, Kladit"></label>
     <button id="profile-save">Сохранить профиль</button>
-    <p id="settings-scope" class="hint"></p><p class="hint">Поля ниже используются очередями без профиля и для редактирования профиля. Назначьте сохранённый профиль в карточке очереди. Изменения профиля вступают в силу после сохранения и только для новых запусков.</p>
+    <p id="settings-scope" class="hint"></p><p id="profile-notice" class="hint" role="status"></p><p class="hint">Изменения сохранённого профиля действуют только для новых запусков.</p>
   </div>
   <div class="settings-group">
     <h3>Проект</h3>
@@ -67,7 +67,7 @@
     <label class="checkbox"><input type="checkbox" id="plan"> Планировать перед разработкой</label>
     <label class="checkbox"><input type="checkbox" id="push"> Автоматически отправлять коммиты в ветки queue/*</label>
   </div>
-  <div class="save-panel"><span id="save-status" role="status">Загрузка настроек…</span><button id="save">Сохранить</button></div>
+  <div class="save-panel"><span id="save-status" role="status">Загрузка настроек…</span><button id="save">Сохранить черновик</button></div>
 </aside>
 <main>
   <div id="error" role="alert" hidden></div>
