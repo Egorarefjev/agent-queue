@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { git } from '../src/git.js'
 import { prepare, read, save } from '../src/store.js'
-import { executeRun } from '../src/runner.js'
+import { executeRun, pushQueue } from '../src/runner.js'
 
 function fixture(t) {
   const root = fs.mkdtempSync(join(tmpdir(),'queue test '))
@@ -17,7 +17,7 @@ function fixture(t) {
   git(repo,'commit','--allow-empty','-m','base')
   git(root,'init','--bare','origin')
   git(repo,'remote','add','origin',join(root,'origin'))
-  const run = prepare({repo,base:'dev',push:true,model:'fake',workDirectory:join(root,'work'),checks:[[process.execPath,'-e','process.exit(0)']],
+  const run = prepare({repo,base:'dev',push:true,reportDirectory:join(root,'reports'),model:'fake',workDirectory:join(root,'work'),checks:[[process.execPath,'-e','process.exit(0)']],
     queues:[{name:'first',tasks:[{id:'a',prompt:'A'},{id:'b',prompt:'B',needs:['a']},{id:'c',prompt:'C'}]}]})
   const file = join(root,run.id + '.json')
   save(file,run)
@@ -150,7 +150,7 @@ test('retry of an old review-loop failure verifies the existing work and writes 
   const task=failed.queues[0].tasks[0]
   assert.equal(task.state,'needs_attention')
   assert.equal(task.error,'Ambiguous review verdict')
-  assert.match(fs.readFileSync(join(root,'reports',failed.id+'.md'),'utf8'),/No verdict/)
+  assert.match(fs.readFileSync(failed.reportPath,'utf8'),/No verdict/)
   task.error='Fix budget exhausted' // old-version saved report
   delete task.reviews
   save(file,failed)
@@ -273,4 +273,24 @@ test('increasing exhausted budget from three to five retries existing code with 
   assert.equal(done.fixAttempts,5)
   assert.ok(done.results.length>failed.results.length)
   assert.deepEqual(roles,['build','fix','fix','fix','fix','fix','review'])
+})
+
+test('manual push publishes only verified queue commits without resuming or enabling automatic push',async t=>{
+  const {start,file,root,repo,run}=fixture(t)
+  const data=read(file)
+  data.push=false
+  save(file,data)
+  await assert.rejects(pushQueue(root,run.id,0),/No verified commits/)
+  await start({agent})
+  const before=read(file),q=before.queues[0]
+  assert.equal(git(join(root,'origin'),'branch','--list'),'')
+  const result=await pushQueue(root,run.id,0)
+  assert.equal(result.queues[0].pushed,q.tip)
+  assert.equal(git(join(root,'origin'),'rev-parse',q.branch),q.tip)
+  assert.equal(git(repo,'rev-list','--count','dev'),'1')
+  assert.deepEqual(result.queues[0].tasks,q.tasks)
+  assert.equal(read(file).push,false)
+  assert.equal(result.reportPath,before.reportPath)
+  git(repo,'update-ref','refs/heads/'+q.branch,q.initial)
+  await assert.rejects(pushQueue(root,run.id,0),/Queue branch changed externally/)
 })

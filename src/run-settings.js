@@ -29,7 +29,7 @@ export function runView(root,run) {
   return {...run,queues:run.queues.map(q=>{
     const base=queueSettings(run,q)
     // Legacy configurations are flat; don't copy the run's progress into settings.
-    const {queues,id,chain,updatedAt,reportPath,reportError,...settings}=base
+    const {queues,id,chain,createdAt,reportDirectory,updatedAt,reportPath,reportError,...settings}=base
     return {...q,settings:{...settings,...changes[q.branch]}}
   })}
 }

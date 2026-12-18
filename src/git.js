@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { diagnostic } from './journal.js'
 import { environment, execute } from './process.js'
 
 export function git(cwd, ...args) {
@@ -93,18 +94,18 @@ export function publish(run, queue, task, tree, save) {
   save()
 }
 
-export async function sync(run, queue, save) {
-  if (!run.push || queue.tip === queue.initial || queue.pushed === queue.tip) return
+export async function sync(run, queue, save, {manual=false}={}) {
+  if ((!manual&&!run.push) || queue.tip === queue.initial || queue.pushed === queue.tip) return
   const target = 'refs/heads/' + queue.branch
   try {
     const result = await execute(run.repo, ['git','push','origin',queue.tip + ':' + target], {
       env:{GIT_TERMINAL_PROMPT:'0'}, idle:60000,
     })
-    if (result.code !== 0) throw Error()
+    if (result.code !== 0) throw Error(result.output||'Git push failed')
     queue.pushed = queue.tip
     delete queue.pushError
-  } catch {
-    queue.pushError = 'Push pending. Check origin and credentials, then resume.'
+  } catch(error) {
+    queue.pushError = diagnostic('Push failed: '+error.message,64000)
   }
   save()
 }

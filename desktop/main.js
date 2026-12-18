@@ -1,24 +1,25 @@
-import { app, BrowserWindow, dialog, ipcMain, clipboard } from 'electron'
-import { join } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, clipboard, shell } from 'electron'
+import { join, dirname } from 'node:path'
 import fs from 'node:fs'
 import { homedir } from 'node:os'
 import { acquireRunLock } from '../src/run-lock.js'
-import { executeRun } from '../src/runner.js'
-import { read, save, prepare, defaultWorkDirectory } from '../src/store.js'
+import { executeRun, pushQueue } from '../src/runner.js'
+import { read, save, prepare, defaultWorkDirectory, defaultReportDirectory } from '../src/store.js'
 import { readMarkdownTasks } from '../src/markdown.js'
 import { listProfiles, saveProfile, deleteProfile } from '../src/profiles.js'
 import { runView, updateRunSettings, removeRunSettings } from '../src/run-settings.js'
 import { importLegacyConfig } from '../src/legacy-config.js'
+import { renderPullRequest, renderReport } from '../src/report.js'
 import { diagnostic } from '../src/journal.js'
 
 const root = join(homedir(), '.agent-queue')
 const draft = join(root,'draft.json')
 const profiles = join(root,'profiles.json')
 const file = id => join(root,id + '.json')
-let window, active
+let window, active, pushing=false
 
 async function start(id, retry, format) {
-  if (active) throw Error('A run is already active')
+  if (active||pushing) throw Error('A run is already active')
   do {
     const controller = new AbortController()
     active = {id,controller}
@@ -45,15 +46,38 @@ export const ready = app.whenReady().then(async () => {
   window.webContents.setWindowOpenHandler(() => ({action:'deny'}))
   window.webContents.on('will-navigate', e => e.preventDefault())
   window.on('close', e => {
-    if (active) {
+    if (active||pushing) {
       e.preventDefault()
-      dialog.showErrorBox('Agent Queue','Pause the run before closing.')
+      dialog.showErrorBox('Agent Queue',pushing?'Wait for push to finish.':'Pause the run before closing.')
     }
   })
   ipcMain.handle('queue',async (event, action, data) => {
     if (event.senderFrame !== window.webContents.mainFrame) throw Error('Unexpected frame')
     if (action === 'copy-error') { clipboard.writeText(diagnostic(data,256000)); return true }
     if (action === 'pick') return (await dialog.showOpenDialog(window,{properties:['openDirectory']})).filePaths[0]
+    if (action === 'default-report-directory') return defaultReportDirectory
+    if (['copy-pr-description','copy-report','open-reports','push-queue'].includes(action)) {
+      if(typeof data?.id!=='string'||!/^[a-f0-9-]{36}$/.test(data.id)) throw Error('Invalid run ID')
+      if(action==='push-queue') {
+        if(active) throw Error('A run is already active')
+        pushing=true
+        try {return await pushQueue(root,data.id,data.queue)}
+        finally {pushing=false}
+      }
+      const run=runView(root,read(file(data.id)))
+      if(action==='copy-pr-description') {
+        const queue=run.queues[data.queue]
+        if(!Number.isInteger(data.queue)||!queue) throw Error('Invalid queue')
+        clipboard.writeText(renderPullRequest(queue))
+      } else if(action==='copy-report') clipboard.writeText(renderReport(run))
+      else {
+        const dir=run.reportPath?dirname(run.reportPath):(run.reportDirectory||defaultReportDirectory)
+        fs.mkdirSync(dir,{recursive:true})
+        const error=await shell.openPath(dir)
+        if(error) throw Error(error)
+      }
+      return true
+    }
     if (action === 'default-work-directory') return defaultWorkDirectory
     if (action === 'import-markdown') {
       const result = await dialog.showOpenDialog(window,{
@@ -81,7 +105,7 @@ export const ready = app.whenReady().then(async () => {
       return run
     }
     if (action === 'delete-history') {
-      if (active) throw Error('A run is already active')
+      if (active||pushing) throw Error('A run is already active')
       if (typeof data !== 'string' || !/^[a-f0-9-]{36}$/.test(data)) throw Error('Invalid run ID')
       const release = await acquireRunLock(root)
       try { fs.unlinkSync(file(data)); removeRunSettings(root,data); return true }
@@ -92,7 +116,7 @@ export const ready = app.whenReady().then(async () => {
       return
     }
     if (action === 'start') {
-      if (active) throw Error('A run is already active')
+      if (active||pushing) throw Error('A run is already active')
       const run = prepare(data)
       save(file(run.id),run)
       return start(run.id)
