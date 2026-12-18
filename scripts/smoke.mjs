@@ -145,7 +145,6 @@ async function smoke() {
       await wait(()=>!settingsDialog.open)
       const updated=(await window.queue.call('history')).find(r=>r.id==='12345678-1234-1234-1234-123456789abc')
       if(updated.queues[0].settings.maxFixAttempts!==5||updated.queues[0].tasks[0].state!=='completed')throw Error('Settings edit lost progress')
-      busy=true;liveView()
     })()
   `)
   assert.match(clipboard.readText(),/full diagnostic token=\[redacted\]/)
@@ -161,6 +160,7 @@ async function smoke() {
   assert.match(clipboard.readText(),/## Изменения/)
   assert.match(clipboard.readText(),/001/)
   assert.doesNotMatch(clipboard.readText(),/full diagnostic/)
+  await window.webContents.executeJavaScript(`busy=true;liveView()`)
   window.webContents.send('progress', run)
   await window.webContents.executeJavaScript(`
     (async()=>{
