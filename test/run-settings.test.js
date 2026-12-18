@@ -23,6 +23,9 @@ test('run settings persist separately from stale progress, validate changes and 
   stale.queues[0].tasks[0].state='completed'
   stale.queues[0].tasks[0].commit='abc'
   save(file,stale)
+  const overrides=read(join(root,run.id+'.settings.json'))[run.queues[0].branch]
+  assert.equal(Object.hasOwn(overrides,'checks'),false)
+  assert.equal(Object.hasOwn(overrides,'repo'),false)
   const view=runView(root,read(file))
   assert.equal(view.queues[0].settings.model,'new/model')
   assert.equal(view.queues[0].settings.maxFixAttempts,5)

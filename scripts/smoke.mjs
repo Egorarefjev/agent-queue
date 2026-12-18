@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, clipboard } from 'electron'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -108,7 +108,7 @@ async function smoke() {
     {id:'001',state:'completed',needs:[],calls:[],results:[]},
     {id:'002',state:'running',needs:['001'],phase:'build',started:now-6000,work:home,
       timeline:[{name:'plan',started:now-6000,finished:now-4000},{name:'build',started:now-4000}],
-      calls:[{role:'build',session:'ses_test',compactions:{count:2,at:now-1000},journal:[{at:now-1000,kind:'tool',name:'edit',file:'src/file.js'}],started:now-4000,lastOutputAt:now-1000,lastTool:{name:'edit',at:now-1000},
+      calls:[{role:'build',session:'ses_test',compactions:{count:2,at:now-1000},journal:[{at:now-1000,kind:'tool',name:'edit',file:'src/file.js'},{at:now-2000,kind:'error',error:'full diagnostic token=private'}],started:now-4000,lastOutputAt:now-1000,lastTool:{name:'edit',at:now-1000},
         steps:1,tokens:{input:10,output:20},samples:[{step:1,at:now-1000,input:10,output:20}]}],results:[]},
   ]}]}
   writeFileSync(join(home,'.agent-queue',id+'.json'),JSON.stringify(run))
@@ -126,6 +126,8 @@ async function smoke() {
       document.querySelector('.journal').open=true
       await wait(()=>document.querySelector('.journal-row'))
       if(!document.querySelector('.journal-row').textContent.includes('src/file.js')) throw Error('Tool journal missing path')
+      document.querySelector('.journal-error .copy-error').click()
+      await wait(()=>document.getElementById('copy-status').textContent==='Скопировано')
       if(!document.querySelector('.token-chart') || !document.querySelector('.timeline-track')) throw Error('Missing graphs')
       if(!document.querySelector('.call-card').textContent.includes('Сгенерировано за вызов20')) throw Error('Token labels missing')
       ;[...document.querySelectorAll('button')].find(x=>x.textContent==='Настройки запуска').click()
@@ -141,6 +143,8 @@ async function smoke() {
       busy=true;liveView()
     })()
   `)
+  assert.match(clipboard.readText(),/full diagnostic token=\[redacted\]/)
+  assert.doesNotMatch(clipboard.readText(),/private/)
   window.webContents.send('progress', run)
   await window.webContents.executeJavaScript(`
     (async()=>{

@@ -44,9 +44,13 @@ export function updateRunSettings(root,id,index,patch) {
     (Object.hasOwn(current,'explicitContext')?current.explicitContext:current.contextLimit)}
   const validated=prepareSettings(config)
   // Null encodes an inferred/unknown limit across JSON serialization.
-  const next=Object.fromEntries(editable.map(k=>[k,validated[k]??null]))
-  next.explicitContext=validated.explicitContext??null
   const all=overrides(root,id)
+  const next={...all[queue.branch]}
+  for(const key of Object.keys(patch)) next[key]=validated[key]??null
+  if(Object.hasOwn(patch,'contextLimit')||Object.hasOwn(patch,'model')) {
+    next.contextLimit=validated.contextLimit??null
+    next.explicitContext=validated.explicitContext??null
+  }
   all[queue.branch]=next
   save(files.settings,all)
   return runView(root,read(files.run))

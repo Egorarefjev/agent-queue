@@ -338,7 +338,7 @@ function lastFailure(run,t) {
 }
 function taskErrorText(t) {
   const failed=t.results?.findLast(r=>r.code!==0)
-  const errors=(t.calls??[]).flatMap(c=>c.journal??[]).filter(e=>e.kind==='error'||e.failed).map(e=>e.error).filter(Boolean)
+  const errors=(t.calls?.at(-1)?.journal??[]).filter(e=>e.kind==='error'||e.failed).map(e=>e.error).filter(Boolean)
   return [t.errorDetail??t.error,t.lastIssue?.message,failed?.command,failed?.detail??failed?.diagnostic,...errors].filter(Boolean).join('\n\n')
 }
 function failurePanel(parent,run,t) {
