@@ -44,7 +44,7 @@ export function workspace(root, run, queue, task, save) {
   const work = join(directory,randomUUID())
   git(run.repo, 'worktree', 'add', '--detach', work, queue.tip)
   if (task.work) {
-    const tree = snapshot(task.work, task.base)
+    const tree = snapshot(task.work, task.base,{checkWhitespace:false})
     const patch = execFileSync('git', ['diff','--binary', task.base, tree], {
       cwd:task.work, env:environment(), maxBuffer:32 * 1024 * 1024,
     })

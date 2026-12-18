@@ -5,6 +5,7 @@ export function diagnostic(text,limit=2000) {
   return String(text??'')
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')
     .replace(/(authorization|password|token|secret|api[_-]?key|credential)\s*["']?\s*[:=]\s*[^\r\n]+/gi,'$1=[redacted]')
+    .replace(/-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?-----END [^-\r\n]*PRIVATE KEY-----/g,'[redacted private key]')
     .replace(/\bBearer\s+\S+/gi,'Bearer [redacted]')
     .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi,'$1[redacted]@')
     .replace(/\b(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_-]+/g,'[redacted]')
@@ -16,11 +17,21 @@ export function diagnostic(text,limit=2000) {
 export function checkDiagnostics() {
   const limit=6000
   let first='',last='',tail='',remaining=0,overflow=false,dropped=false
+  let head='',end='',truncated=false,privateKey=false
   const failure=/^\s*(?:[✖✗×]|not ok\b|\[error\]|FAIL(?:ED)?\b|(?:npm\s+(?:ERR!|error)|error\b|(?:[A-Za-z]*Error|AssertionError):)|.*?\berror TS\d+:)/i
   const passed=/^\s*(?:[✔✓]|ok\s+\d+\b|PASS\b)/i
   return {
     add(raw) {
-      const line=diagnostic(raw,2000)
+      if(/-----BEGIN [^-]*PRIVATE KEY-----/.test(raw)) privateKey=true
+      const safeRaw=privateKey?'[redacted private key]':raw
+      if(/-----END [^-]*PRIVATE KEY-----/.test(raw)) privateKey=false
+      const sanitized=diagnostic(safeRaw,64000)+'\n'
+      const room=32000-head.length
+      head+=sanitized.slice(0,room)
+      const rest=end+sanitized.slice(room)
+      truncated ||= rest.length>32000 || String(raw).length>64000
+      end=rest.slice(-32000)
+      const line=diagnostic(safeRaw,2000)
       if(passed.test(line)) {remaining=0;return}
       tail=(tail+line+'\n').slice(-4000)
       if(failure.test(line)) remaining=9
@@ -30,6 +41,9 @@ export function checkDiagnostics() {
       const entry=line+'\n'
       if(!overflow&&first.length+entry.length<=limit) first+=entry
       else {overflow=true;dropped ||= last.length+entry.length>limit;last=(last+entry).slice(-limit)}
+    },
+    full(output) {
+      return (head+(truncated?'\n[… output omitted if over capture limit …]\n':'')+end).trimEnd() || diagnostic(output,64000)
     },
     finish(output) {
       const ending=tail.trimEnd()||diagnostic(output,4000)

@@ -72,10 +72,14 @@ async function smoke() {
       if (!byId('error').textContent.includes('команду проверки') || byId('editor').hidden) throw Error('Bad validation state')
       byId('checks').value=checks; byId('checks').dispatchEvent(new Event('input'))
       await wait(async()=>{const draft=await window.queue.call('load');return draft?.checks===checks && draft?.queues[0].tasks[0].after==='' && draft?.queues[0].name==='Night' && draft?.queues[0].collapsed===true})
+      const assignment=document.querySelector('.queue-profile select')
+      assignment.value='Kladit';assignment.dispatchEvent(new Event('change'))
+      await wait(async()=> (await window.queue.call('load')).queues[0].profile==='Kladit')
       return window.queue.call('load')
     })()
   `)
   assert.equal(data.queues[0].name,'Night')
+  assert.equal(data.queues[0].profile,'Kladit')
   assert.deepEqual(data.queues[0].tasks,[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}])
   assert.equal(data.workDirectory,home+'/custom-worktrees')
   assert.equal(data.contextLimit,'262144')
@@ -100,7 +104,7 @@ async function smoke() {
   assert.deepEqual(restored,{workDirectory:data.workDirectory,model:'test/model',checks:data.checks,name:'Night',tasks:2,collapsed:true})
   log('Reload restored the draft')
   const now=Date.now(), id='12345678-1234-1234-1234-123456789abc'
-  const run={id,repo:home,model:'test/model',queues:[{name:'Night',branch:'queue/test',tasks:[
+  const run={id,repo:home,base:'dev',model:'test/model',checks:[['npm','test']],queues:[{name:'Night',branch:'queue/test',tasks:[
     {id:'001',state:'completed',needs:[],calls:[],results:[]},
     {id:'002',state:'running',needs:['001'],phase:'build',started:now-6000,work:home,
       timeline:[{name:'plan',started:now-6000,finished:now-4000},{name:'build',started:now-4000}],
@@ -124,6 +128,16 @@ async function smoke() {
       if(!document.querySelector('.journal-row').textContent.includes('src/file.js')) throw Error('Tool journal missing path')
       if(!document.querySelector('.token-chart') || !document.querySelector('.timeline-track')) throw Error('Missing graphs')
       if(!document.querySelector('.call-card').textContent.includes('Сгенерировано за вызов20')) throw Error('Token labels missing')
+      ;[...document.querySelectorAll('button')].find(x=>x.textContent==='Настройки запуска').click()
+      const byId=id=>document.getElementById(id)
+      const settingsDialog=byId('run-settings-dialog')
+      if(!settingsDialog.open)throw Error('Run settings dialog did not open')
+      const budget=[...settingsDialog.querySelectorAll('label')].find(l=>l.textContent.includes('Максимум попыток')).querySelector('input')
+      budget.value='5'
+      byId('run-settings-save').click()
+      await wait(()=>!settingsDialog.open)
+      const updated=(await window.queue.call('history')).find(r=>r.id==='12345678-1234-1234-1234-123456789abc')
+      if(updated.queues[0].settings.maxFixAttempts!==5||updated.queues[0].tasks[0].state!=='completed')throw Error('Settings edit lost progress')
       busy=true;liveView()
     })()
   `)
