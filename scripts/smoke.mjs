@@ -43,6 +43,9 @@ async function smoke() {
       await wait(()=>byId('model').value==='test/model')
       byId('contextLimit').value='262144'; byId('contextLimit').dispatchEvent(new Event('input'))
       byId('fixContextThreshold').value='75'; byId('fixContextThreshold').dispatchEvent(new Event('input'))
+      const reports=byId('reportDirectory')
+      if(!reports.placeholder.endsWith('reports')) throw Error('Missing default report folder')
+      reports.value=byId('repo').value+'/custom-reports';reports.dispatchEvent(new Event('input'))
       const work = byId('workDirectory')
       if (!work.value.endsWith('worktrees')) throw Error('Missing default worktree folder')
       work.value=byId('repo').value+'/custom-worktrees'; work.dispatchEvent(new Event('input'))
@@ -82,6 +85,7 @@ async function smoke() {
   assert.equal(data.queues[0].profile,'Kladit')
   assert.deepEqual(data.queues[0].tasks,[{id:'001',prompt:'First task',after:''},{id:'002',prompt:'Second task',after:'001'}])
   assert.equal(data.workDirectory,home+'/custom-worktrees')
+  assert.equal(data.reportDirectory,home+'/custom-reports')
   assert.equal(data.contextLimit,'262144')
   assert.match(data.format,/prettier.*\{files\}/)
   assert.equal(data.fixContextThreshold,'75')
@@ -95,6 +99,7 @@ async function smoke() {
     (async()=>{
       while(!document.querySelector('.task')) await new Promise(resolve=>setTimeout(resolve,25))
       while(![...document.querySelector('#profile-select').options].some(o=>o.value==='Kladit')) await new Promise(resolve=>setTimeout(resolve,25))
+      if(!document.querySelector('#reportDirectory').value.endsWith('custom-reports')) throw Error('Report folder not restored')
       if(!document.querySelector('#format').value.includes('{files}')) throw Error('Formatter settings not restored')
       if(document.querySelector('#contextLimit').value!=='262144' || document.querySelector('#fixContextThreshold').value!=='75') throw Error('Context settings not restored')
       return {workDirectory:document.querySelector('#workDirectory').value, model:document.querySelector('#model').value, checks:document.querySelector('#checks').value,
@@ -145,6 +150,17 @@ async function smoke() {
   `)
   assert.match(clipboard.readText(),/full diagnostic token=\[redacted\]/)
   assert.doesNotMatch(clipboard.readText(),/private/)
+  await window.webContents.executeJavaScript(`
+    (async()=>{
+      const button=[...document.querySelectorAll('button')].find(x=>x.textContent==='Копировать описание PR')
+      if(!button) throw Error('PR copy action missing')
+      button.click()
+      while(document.getElementById('copy-status').textContent!=='Описание PR скопировано') await new Promise(resolve=>setTimeout(resolve,25))
+    })()
+  `)
+  assert.match(clipboard.readText(),/## Изменения/)
+  assert.match(clipboard.readText(),/001/)
+  assert.doesNotMatch(clipboard.readText(),/full diagnostic/)
   window.webContents.send('progress', run)
   await window.webContents.executeJavaScript(`
     (async()=>{

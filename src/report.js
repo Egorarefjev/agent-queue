@@ -1,5 +1,6 @@
 import fs from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, isAbsolute, resolve, dirname, sep } from 'node:path'
+import { defaultReportDirectory } from './store.js'
 import { randomUUID } from 'node:crypto'
 import { diagnostic } from './journal.js'
 
@@ -8,13 +9,21 @@ const verdicts={APPROVE:'Одобрено',CHANGES_REQUIRED:'Требуются 
 const quoted=text=>diagnostic(text,17000).split(/\r?\n/).map(line=>'> '+line).join('\n')
 
 export function renderReport(run) {
-  const lines=['# Отчёт запуска '+run.id]
+  const lines=['# '+run.queues.map(q=>q.name).join(' · '),'','Запуск: '+run.id]
   for(const queue of run.queues) {
     const settings=queue.settings??run
     lines.push('','## '+queue.name,'','Профиль: '+(queue.profile??'Настройки по умолчанию'),'','Репозиторий: '+settings.repo,'','Модель: '+settings.model,'','Ветка: '+queue.branch)
+    if(queue.pushError)lines.push('',quoted(queue.pushError))
     if(queue.preflightError)lines.push('',quoted(queue.preflightError))
     for(const task of queue.tasks) {
       lines.push('','### '+task.id,'','Состояние: '+(states[task.state]??task.state))
+      const phases=(task.timeline??[]).filter(p=>Number.isFinite(p.finished)&&Number.isFinite(p.started))
+      if(phases.length) lines.push('','Время работы: '+Math.round(phases.reduce((n,p)=>n+Math.max(0,p.finished-p.started),0)/1000)+' с')
+      const tokens=['input','output','reasoning','cacheRead','cacheWrite'].flatMap(key=>{
+        const values=(task.calls??[]).map(c=>c.tokens?.[key]).filter(Number.isFinite)
+        return values.length?[key+': '+values.reduce((a,b)=>a+b,0)]:[]
+      })
+      if(tokens.length) lines.push('','Токены: '+tokens.join(' · '))
       if(task.commit) lines.push('','Коммит: '+task.commit)
       if(task.summary) lines.push('','**Результат разработки**','',quoted(task.summary))
       if(task.results?.length) {
@@ -39,13 +48,67 @@ export function renderReport(run) {
   return lines.join('\n')+'\n'
 }
 
-// Report is outside every target worktree; it may never enter the task commit.
-export function writeRunReport(root,run) {
+// A PR description is per branch, not per run. Exclude local metadata,
+// internal diagnostics, raw prompts and historical failed review notes.
+// Model summaries still need human review before publishing.
+export function renderPullRequest(queue) {
+  const completed=queue.tasks.filter(t=>t.state==='completed')
+  const lines=['## Изменения','',...completed.flatMap(t=>[
+    '- **'+diagnostic(t.id,300)+'**'+(t.commit?' ('+t.commit.slice(0,12)+')':''),
+    ...(t.summary?['',quoted(t.summary),'']:[]),
+  ])]
+  if(!completed.length) lines.push('Нет завершённых задач.')
+  lines.push('','## Проверки','')
+  for(const task of completed) {
+    const latest=new Map((task.results??[]).map(r=>[r.kind,r]))
+    const checks=[...latest.values()].filter(r=>r.kind.startsWith('verify:')||r.kind.startsWith('requested:'))
+    lines.push('- '+diagnostic(task.id,300)+': '+(checks.length?checks.map(r=>(r.command?diagnostic(r.command,300):r.kind)+' — '+(r.code===0?'успешно':'ошибка')).join('; '):'нет сохранённых результатов'))
+  }
+  const remaining=queue.tasks.filter(t=>t.state!=='completed')
+  if(remaining.length) lines.push('','## Не завершено','',...remaining.map(t=>'- '+diagnostic(t.id,300)+': '+(states[t.state]??t.state)))
+  return lines.join('\n')+'\n'
+}
+
+const safeName=value=>String(value??'').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'')
+const projectName=repo=>String(repo??'').split(/[\\/]/).filter(Boolean).at(-1)||'Проект'
+export function reportDirectory(run) {
+  return run.reportDirectory || defaultReportDirectory
+}
+export function reportStartedAt(run) {
+  const starts=run.queues.flatMap(q=>q.tasks.flatMap(t=>[t.started,...(t.timeline??[]).map(p=>p.started),...(t.calls??[]).map(c=>c.started)])).filter(Number.isFinite)
+  return run.createdAt??(starts.length?Math.min(...starts):run.updatedAt??Date.now())
+}
+function realLocation(path) {
+  const abs=resolve(path)
+  if(fs.existsSync(abs)) return fs.realpathSync(abs)
+  const parent=dirname(abs)
+  return parent===abs?abs:join(realLocation(parent),relative(parent,abs))
+}
+function inside(parent,child) {
+  const rel=relative(realLocation(parent),realLocation(child))
+  return rel===''||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep))
+}
+export function writeRunReport(run) {
   if(!/^[a-f0-9-]{36}$/.test(run.id)) throw Error('Invalid run ID')
-  const dir=join(root,'reports')
+  const dir=reportDirectory(run)
+  if(!isAbsolute(dir)) throw Error('Expected an absolute path for reportDirectory')
+  for(const q of run.queues) {
+    const settings=q.settings??run
+    if([settings.workDirectory,...q.tasks.map(t=>t.work)].filter(Boolean).some(path=>inside(path,dir))) throw Error('Reports must be outside worktrees')
+    if(settings.repo&&isAbsolute(settings.repo)&&inside(settings.repo,dir)&&resolve(dir)!==defaultReportDirectory) throw Error('Reports must be outside target repositories')
+  }
   fs.mkdirSync(dir,{recursive:true,mode:0o700})
-  const file=join(dir,run.id+'.md')
-  const tmp=file+'.'+randomUUID()
+  const date=new Date(reportStartedAt(run)).toISOString().slice(0,10)
+  const projects=[...new Set(run.queues.map(q=>projectName((q.settings??run).repo)))].join(' + ')
+  let name=''
+  for(const char of safeName(projects+' — '+run.queues.map(q=>q.name).join(' + '))) {
+    if(Buffer.byteLength(name+char)>110) break
+    name+=char
+  }
+  const prefix=date+' — '+(name.trim()||'Отчёт')+' — '
+  let file=join(dir,prefix+run.id.slice(0,8)+'.md')
+  if(fs.existsSync(file)&&!fs.readFileSync(file,'utf8').includes('\nЗапуск: '+run.id+'\n')) file=join(dir,prefix+run.id+'.md')
+  const tmp=join(dir,'.'+randomUUID()+'.tmp')
   try {
     fs.writeFileSync(tmp,renderReport(run),{mode:0o600,flush:true})
     fs.renameSync(tmp,file)

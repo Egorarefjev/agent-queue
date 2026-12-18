@@ -14,6 +14,8 @@ export function save(file, value) {
 
 export const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 
+export const defaultReportDirectory = path.resolve(import.meta.dirname,'../reports')
+
 export const defaultWorkDirectory = path.resolve(import.meta.dirname,'../worktrees')
 
 export function prepareSettings(config) {
@@ -64,9 +66,11 @@ export function prepare(config) {
   const { queues, chain } = config
   if (!Array.isArray(queues) || !queues.length) throw Error('Select queues')
   const id = randomUUID()
+  const reportDirectory = config.reportDirectory?.trim() || defaultReportDirectory
+  if (!path.isAbsolute(reportDirectory)) throw Error('Expected an absolute path for reportDirectory')
   const defaults = queues.some(q=>!q.settings) ? prepareSettings(config) : {}
   return structuredClone({
-    id, ...defaults, chain: chain === true,
+    id, createdAt:Date.now(), reportDirectory, ...defaults, chain: chain === true,
     queues: queues.map(({name, tasks, profile, settings}, i) => {
       const run = createRun(tasks)
       if (!name?.trim() || tasks.some(t => !t.prompt?.trim())) throw Error('Missing name or prompt')
