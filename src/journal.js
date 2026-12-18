@@ -16,7 +16,7 @@ export function diagnostic(text,limit=2000) {
 export function checkDiagnostics() {
   const limit=6000
   let first='',last='',tail='',remaining=0,overflow=false,dropped=false
-  const failure=/^\s*(?:[✖✗×]|not ok\b|FAIL(?:ED)?\b|(?:npm\s+(?:ERR!|error)|error\b|(?:[A-Za-z]*Error|AssertionError):)|.*?\berror TS\d+:)/i
+  const failure=/^\s*(?:[✖✗×]|not ok\b|\[error\]|FAIL(?:ED)?\b|(?:npm\s+(?:ERR!|error)|error\b|(?:[A-Za-z]*Error|AssertionError):)|.*?\berror TS\d+:)/i
   const passed=/^\s*(?:[✔✓]|ok\s+\d+\b|PASS\b)/i
   return {
     add(raw) {

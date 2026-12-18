@@ -166,3 +166,40 @@ test('retry of an old review-loop failure verifies the existing work and writes 
   assert.match(report,/Optional: follow-up/)
   assert.match(report,/Коммит:/)
 })
+
+test('preflight failure stops before worktrees or model calls',async t=>{
+  const {start,file,repo}=fixture(t)
+  const data=read(file)
+  data.preflight=[[process.execPath,'-e','console.error("missing tool");process.exit(1)']]
+  save(file,data)
+  await assert.rejects(start({agent:()=>assert.fail('Must not call model')}),/Preflight 1 failed: missing tool/)
+  assert.equal(git(repo,'branch','--format=%(refname:short)'),'dev')
+  assert.ok(read(file).queues[0].tasks.every(t=>t.state==='pending'))
+})
+
+test('retry of old formatting failure fixes existing work rather than rebuilding',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  data.format=[[process.execPath,'-e','const fs=require("node:fs");if(fs.readFileSync(process.argv[1],"utf8")==="bad"){console.error("SyntaxError");process.exit(1)}','--','{files}']]
+  save(file,data)
+  await start({agent:async ctx=>{
+    fs.writeFileSync(join(ctx.task.work,'a'),'bad')
+    throw Error('simulate old formatter failure')
+  }})
+  const saved=read(file),task=saved.queues[0].tasks[0]
+  task.phase='format:0'
+  task.error='Formatting failed; inspect the format step'
+  save(file,saved)
+  const roles=[]
+  await start({retry:{queue:0,id:'a'},agent:async ctx=>{
+    roles.push(ctx.role)
+    if(ctx.role==='fix') {
+      assert.match(ctx.prompt,/SyntaxError/)
+      return agent(ctx)
+    }
+    return 'APPROVE'
+  }})
+  assert.deepEqual(roles,['fix','review'])
+  assert.equal(read(file).queues[0].tasks[0].state,'completed')
+})

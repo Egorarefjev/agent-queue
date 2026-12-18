@@ -28,6 +28,11 @@ test('format command requires a single filename placeholder and is opt-in',t=>{
   assert.throws(()=>validateFormat([['{files}']]),/exactly one/)
   const config={repo:work,base:'dev',model:'test/model',checks:[['test']],queues:[{name:'q',tasks:[{id:'a',prompt:'Do it'}]}]}
   assert.deepEqual(prepare(config).format,[])
+  assert.equal(prepare(config).maxFixAttempts,3)
+  assert.equal(prepare(config).eslintFix,false)
+  assert.equal(prepare({...config,maxFixAttempts:5,eslintFix:true}).maxFixAttempts,5)
+  assert.throws(()=>prepare({...config,maxFixAttempts:11}),/Invalid fix budget/)
+  assert.throws(()=>prepare({...config,preflight:'git --version'}),/Invalid preflight/)
   assert.deepEqual(prepare({...config,format:[['prettier','{files}']]}).format,[['prettier','{files}']])
 })
 
@@ -68,5 +73,66 @@ test('formatter refuses unrelated changes and failures',async t=>{
     fs.writeFileSync(join(work,'untouched.js'),'unexpected\n')
   }}),/outside the task/)
   fs.writeFileSync(join(work,'untouched.js'),'unchanged\n')
-  await assert.rejects(formatChanges({work,base,commands:[['formatter','{files}']],runCheck(){return 'Exit 1'}}),/Formatting failed/)
+  assert.equal(await formatChanges({work,base,commands:[['formatter','{files}']],runCheck(){return 'Exit 1'}}),'Exit 1')
+})
+
+test('formatter errors reach fix before requested or final checks',async t=>{
+  for(const requested of [false,true]) await t.test('requested='+requested,async t=>{
+    const {work,base}=fixture(t)
+    const task={work,base,id:'a',prompt:'Implement',needs:[],results:[],calls:[]}
+    const formatter=[process.execPath,'-e','const fs=require("node:fs"); if(fs.readFileSync(process.argv[1],"utf8").includes("broken")){console.error("[error] file.js: SyntaxError: await requires async");process.exit(1)}','--','{files}']
+    const run={setup:[],checks:[[process.execPath,'-e','process.exit(0)']],format:[formatter]}
+    const roles=[]
+    await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async({role,prompt})=>{
+      roles.push(role)
+      if(role==='build'){
+        fs.writeFileSync(join(work,'file.js'),'broken\n')
+        return requested?'CHECK 0':'Done'
+      }
+      if(role==='fix'){
+        assert.match(prompt,/SyntaxError: await requires async/)
+        fs.writeFileSync(join(work,'file.js'),'fixed\n')
+        return 'Fixed'
+      }
+      return 'APPROVE'
+    })
+    assert.deepEqual(roles,['build','fix','review'])
+    assert.deepEqual(task.results.map(r=>[r.kind,r.code]),[['format:0',1],['format:0',0],['verify:0',0]])
+  })
+})
+
+test('ESLint auto-fix is opt-in and scoped to changed files in their workspace',async t=>{
+  const {work}=fixture(t)
+  const cwd=join(work,'apps','web')
+  fs.mkdirSync(cwd,{recursive:true})
+  fs.writeFileSync(join(cwd,'eslint.config.js'),'export default []\n')
+  fs.writeFileSync(join(cwd,'existing.js'),'unchanged\n')
+  fs.writeFileSync(join(work,'.gitignore'),'node_modules/\n')
+  git(work,'add','-A')
+  git(work,'commit','-m','configs')
+  const base=git(work,'rev-parse','HEAD')
+  const pkg=join(work,'node_modules','eslint')
+  fs.mkdirSync(join(pkg,'bin'),{recursive:true})
+  fs.writeFileSync(join(pkg,'package.json'),'{"name":"eslint"}')
+  fs.writeFileSync(join(pkg,'bin','eslint.js'),'')
+  fs.writeFileSync(join(cwd,'new.js'),'new\n')
+  fs.writeFileSync(join(cwd,'notes.md'),'notes\n')
+  const calls=[]
+  const runCheck=(args,kind,dir)=>{calls.push({args,kind,dir});return null}
+  await formatChanges({work,base,runCheck})
+  assert.equal(calls.length,0)
+  await formatChanges({work,base,eslintFix:true,runCheck})
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].dir,cwd)
+  assert.equal(calls[0].kind,'format:eslint')
+  assert.deepEqual(calls[0].args,['node',join(pkg,'bin','eslint.js'),'--fix','--no-warn-ignored','--','./new.js'])
+})
+
+test('failed formatter still cannot change unrelated files',async t=>{
+  const {work,base}=fixture(t)
+  fs.writeFileSync(join(work,'new.js'),'new\n')
+  await assert.rejects(formatChanges({work,base,commands:[['formatter','{files}']],runCheck(){
+    fs.writeFileSync(join(work,'untouched.js'),'unexpected\n')
+    return 'Exit 1'
+  }}),/outside the task/)
 })

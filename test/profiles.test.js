@@ -10,9 +10,9 @@ test('profiles isolate settings from tasks and support explicit update and delet
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
   const file=join(dir,'profiles.json')
   assert.deepEqual(listProfiles(file),[])
-  const settings={model:'local/model',repo:dir,checks:'npm test',plan:true,contextLimit:'262144',fixContextThreshold:'70',queues:[{tasks:[{prompt:'private'}]}],env:{secret:'private'}}
+  const settings={model:'local/model',repo:dir,checks:'npm test',plan:true,contextLimit:'262144',fixContextThreshold:'70',maxFixAttempts:'5',preflight:'git --version',eslintFix:true,queues:[{tasks:[{prompt:'private'}]}],env:{secret:'private'}}
   saveProfile(file,{name:'Kladit',settings})
-  assert.deepEqual(listProfiles(file),[{name:'Kladit',settings:{model:'local/model',repo:dir,checks:'npm test',plan:true,contextLimit:'262144',fixContextThreshold:'70'}}])
+  assert.deepEqual(listProfiles(file),[{name:'Kladit',settings:{model:'local/model',repo:dir,checks:'npm test',plan:true,contextLimit:'262144',fixContextThreshold:'70',maxFixAttempts:'5',preflight:'git --version',eslintFix:true}}])
   assert.throws(()=>saveProfile(file,{name:'Kladit',settings}),/существует/)
   saveProfile(file,{name:'Kladit',settings:{model:'new'},replace:true})
   saveProfile(file,{name:'Other',settings})

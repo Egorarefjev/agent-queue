@@ -23,7 +23,7 @@ test('the full plan is saved and passed to the developer without truncation', as
     if (task.phase === 'plan' && task.plan === completePlan) savedPlan = true
   }},async ({role,prompt})=>{
     roles.push(role)
-    if (role==='plan') return completePlan
+    if (role==='plan') {assert.match(prompt,/entire implementation plan in English/);return completePlan}
     if (role==='build') {
       assert.ok(savedPlan)
       assert.ok(prompt.includes(completePlan))
@@ -194,4 +194,22 @@ test('review reports with a final verdict, clarification and stopped review retr
     if(scenario.verifyExisting) assert.equal(fs.readFileSync(join(work,'change.txt'),'utf8'),'existing')
     if(scenario.name==='report approval')assert.match(task.reviews[0].notes,/Optional: more coverage/)
   })
+})
+
+test('configured fix budget limits changes even when each attempt differs',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-budget-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'Implement',base:git(work,'rev-parse','HEAD'),needs:[],results:[]}
+  const run={maxFixAttempts:1,setup:[],checks:[[process.execPath,'-e','process.exit(1)']]}
+  const roles=[]
+  await assert.rejects(develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role})=>{
+    roles.push(role)
+    fs.writeFileSync(join(work,'result.txt'),role+'\n')
+    return 'Done'
+  }),/Fix budget exhausted/)
+  assert.deepEqual(roles,['build','fix'])
 })

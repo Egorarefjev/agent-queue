@@ -133,3 +133,10 @@ npm exec --offline --yes=false -- prettier --write --ignore-unknown -- {files}
 немутирующими. Ошибка форматтера или изменение постороннего файла останавливает
 задачу с диагностикой. Для продолжения уже сохранённого запуска с новым
 форматированием используйте отдельную кнопку «Продолжить с автоформатированием».
+
+### Recoverable formatting and environment checks
+
+New implementation plans are requested in English, while task prompts and the interface may remain Russian. Existing saved plans are retained.
+A nonzero formatter exit is sent to the same bounded fix loop as a failed check, including when a developer requests an intermediate check. Unexpected HEAD changes, protected filenames and out-of-scope formatter edits still stop immediately. Set `maxFixAttempts` (1–10, default 3) to bound regular fix rounds per task attempt; repeated identical trees still stop early. Intermediate requested checks retain their separate limit.
+
+Optional `eslintFix: true` runs the locally installed ESLint with `--fix` on changed JS/TS/Svelte files in the closest workspace with a flat ESLint configuration. It does not install dependencies, and the normal lint command remains mandatory if configured. The option is off by default. Optional `preflight` is an array of argument arrays, e.g. `[["git","--version"],["node","--version"]]`. These user-selected environment checks run in the original repository before worktrees or model calls (also on resume), with a 60-second timeout each. Use read-only probes; they do not prove OS-specific integration tests can pass. New settings are saved with project profiles and new runs. Retrying an older formatting failure rechecks its existing worktree before editing.

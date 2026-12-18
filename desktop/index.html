@@ -44,10 +44,14 @@
   </div>
   <div class="settings-group">
     <h3>Проверки</h3>
+    <label>Проверки окружения перед запуском<textarea id="preflight" rows="2" placeholder="Например: git --version"></textarea></label>
+    <p class="hint">Необязательные команды проверки среды. Выполняются в исходном репозитории до работы модели.</p>
+    <label>Максимум попыток исправления<input id="maxFixAttempts" type="number" min="1" max="10" value="3"></label>
     <label>Подготовка рабочей копии<textarea id="setup" rows="2" placeholder="npm ci"></textarea></label>
     <label>Автоформатирование изменённых файлов<textarea id="format" rows="2" placeholder="Необязательно"></textarea></label>
     <p class="hint">Один аргумент {files} заменяется списком изменённых файлов. Форматирование выполняется перед проверками.</p>
     <button id="prettier-format">Подставить Prettier</button>
+    <label class="checkbox"><input type="checkbox" id="eslintFix"> Автоисправление ESLint (локальный ESLint, изменённые файлы)</label>
     <label>Команды проверок<textarea id="checks" rows="5">node --test</textarea></label>
     <p id="checks-hint" class="hint">Одна команда или JSON-массив аргументов на строку.</p>
     <button id="npm-checks">Подставить npm-проверки</button>
