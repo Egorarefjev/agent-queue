@@ -70,11 +70,10 @@ export async function executeRun(root, id, {signal = new AbortController().signa
       const verifyExisting=new Set()
       for (const task of queue.tasks) {
         if (task.intent) {publish(settings(),queue,task,null,save);report()}
-        // Old runs may have stopped only because a valid approval included prose.
-        // On explicit retry of a review failure, re-run every check and review
-        // the existing work before asking a developer to change anything.
-        if(retry?.queue===i&&retry.id===task.id&&task.state==='needs_attention'&&task.phase==='review'&&
-          ['Ambiguous review verdict','No progress or repeated changes','Fix budget exhausted'].includes(task.error)) verifyExisting.add(task)
+        // Retry existing verified changes before requesting further edits.
+        // Older versions rejected oversized diffs before entering review.
+        if(retry?.queue===i&&retry.id===task.id&&task.state==='needs_attention'&&
+          (task.phase==='review'||task.error==='Split task for full review')) verifyExisting.add(task)
         if(retry?.queue===i&&retry.id===task.id&&task.state==='needs_attention'&&
           task.phase?.startsWith('format')&&['Formatting failed; inspect the format step','No progress or repeated changes','Fix budget exhausted'].includes(task.error)) verifyExisting.add(task)
         if(retry?.queue===i&&retry.id===task.id&&task.error==='Fix budget exhausted') {

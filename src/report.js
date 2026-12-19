@@ -37,7 +37,7 @@ export function renderReport(run) {
       if(task.reviews?.length) {
         lines.push('','**Ревью**')
         for(const review of task.reviews) {
-          lines.push('','Вердикт: '+(verdicts[review.verdict]??review.verdict)+' · дерево '+review.tree.slice(0,12))
+          lines.push('','Вердикт: '+(review.parts?'Часть '+review.part+' / '+review.parts+' · ':'')+(verdicts[review.verdict]??review.verdict)+' · дерево '+review.tree.slice(0,12))
           if(review.notes) lines.push('',quoted(review.notes))
         }
       } else if(task.state==='completed') lines.push('','Текст ревью не был сохранён этой версией.')
