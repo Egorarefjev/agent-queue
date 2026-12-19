@@ -7,7 +7,7 @@ import { reloadModel } from './polystrata.js'
 import { checkDiagnostics, diagnostic, recordJournal } from './journal.js'
 import { fixDecision, estimateTokens, inputBudget } from './context.js'
 import { startPhase } from './telemetry.js'
-import { reviewChanges } from './review.js'
+import { reviewTask } from './recheck.js'
 
 export async function develop(ctx, agent = opencode) {
   const {task, queue, signal, save, verifyExisting=false, refresh=()=>ctx.run} = ctx
@@ -222,7 +222,7 @@ export async function develop(ctx, agent = opencode) {
       const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
       const reviewer=refresh()
       if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
-      issue=await reviewChanges({run:reviewer,task,tree,diff,brief:brief+plan,save,
+      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+plan,save,
         current:()=>verificationKey(reviewer)===verificationKey(refresh()),
         ask:(role,prompt)=>ask(role,prompt,reviewer)})
       if(issue===null) {verifyOnly=true;continue}
