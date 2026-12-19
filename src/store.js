@@ -18,13 +18,17 @@ export const defaultReportDirectory = path.resolve(import.meta.dirname,'../repor
 
 export const defaultWorkDirectory = path.resolve(import.meta.dirname,'../worktrees')
 
+function validCommands(commands) {
+  return Array.isArray(commands) && commands.every(cmd=>Array.isArray(cmd) && cmd.length &&
+    cmd.every(arg=>typeof arg==='string' && !arg.includes('\0')) && cmd[0].trim())
+}
+
 export function prepareSettings(config) {
   const { repo, base, model, checks, push = false } = config
   if (!path.isAbsolute(repo) || !base || base.startsWith('-') || !model?.trim()) {
     throw Error('Choose a repository, base branch and model')
   }
-  if (!Array.isArray(checks) || !checks.length ||
-      checks.some(cmd => !Array.isArray(cmd) || !cmd.length || cmd.some(x => typeof x !== 'string'))) {
+  if (!validCommands(checks) || !checks.length) {
     throw Error('Provide at least one check as an argument array')
   }
   const prompts = {}
@@ -48,9 +52,9 @@ export function prepareSettings(config) {
   if (!Number.isInteger(fixContextThreshold) || fixContextThreshold < 0 || fixContextThreshold > 100) throw Error('Invalid fix context threshold')
   const contextLimit = explicitContext ?? configuredContext(opencodeOptions.opencodeConfig,model)
   const maxFixAttempts = config.maxFixAttempts === undefined || config.maxFixAttempts === '' ? 3 : Number(config.maxFixAttempts)
-  if (!Number.isInteger(maxFixAttempts) || maxFixAttempts < 1 || maxFixAttempts > 10) throw Error('Invalid fix budget')
+  if (!Number.isSafeInteger(maxFixAttempts) || maxFixAttempts < 1) throw Error('Invalid fix budget')
   const preflight = config.preflight ?? []
-  if(!Array.isArray(preflight)||preflight.some(cmd=>!Array.isArray(cmd)||!cmd.length||cmd.some(x=>typeof x!=='string')||!cmd[0].trim())) throw Error('Invalid preflight commands')
+  if (!validCommands(preflight)) throw Error('Invalid preflight commands')
   const timeouts = {}
   for (const [key, fallback, min] of [['idleTimeout',900000,1],['commandTimeout',0,0],['agentTimeout',0,0]]) {
     const value = config[key] === undefined || config[key] === '' ? fallback : Number(config[key])
@@ -58,7 +62,7 @@ export function prepareSettings(config) {
     timeouts[key] = value
   }
   const setup = config.setup ?? []
-  if (!Array.isArray(setup) || setup.some(cmd=>!Array.isArray(cmd)||!cmd.length||cmd.some(x=>typeof x!=='string')||!cmd[0].trim())) throw Error('Invalid setup commands')
+  if (!validCommands(setup)) throw Error('Invalid setup commands')
   return {
     repo, base, model, checks, ...prompts, ...opencodeOptions, workDirectory, push: push === true, ...timeouts,
     contextLimit, fixContextThreshold, maxFixAttempts, preflight, eslintFix:config.eslintFix===true, format:validateFormat(config.format),

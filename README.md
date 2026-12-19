@@ -57,7 +57,7 @@ The queue number starts at 1. Run `npm test` to exercise the scheduler, mock age
 
 ## What happens during a run
 
-One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. Large diffs are reviewed in parts sized to the configured context (or a conservative fallback); every part must be approved before committing. Fixes reuse the developer session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retrying a review-loop failure re-verifies existing work before editing it. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
+One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. The reviewer receives the whole diff when the estimated prompt fits. Multipart reviews require approval of every part and a final cross-component review. Fixes reuse the developer session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retries reuse saved work and validate the Git tree before reusing completed checks or reviews. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
 
 Use **Отложить текущую** to defer a task and continue independent work. Dependents wait until a successful retry. Pause stops the current worker. Choose **История** and **Продолжить запуск** after a pause or interruption. Use **Повторить** for failed or deferred tasks. After a hard crash, ensure no orphaned worker is still writing before resuming.
 
@@ -86,6 +86,29 @@ Only one runner can own a local state directory. Stop older versions before upgr
 известные интервалы всех попыток без времени ожидания между ними; для старых
 запусков данные могут быть неполными. Очереди в редакторе можно сворачивать,
 их состояние сохраняется в черновике.
+
+### Ревью и восстановление
+
+Размер окна берётся из настроек очереди или лимитов выбранной модели в JSON OpenCode.
+Для ревью учитываются также ограничения входа и выхода модели. Размер промпта с
+задачей, зависимостями, планом и инструкциями оценивается по UTF-8 и структуре кода.
+У разных токенизаторов оценка расходится с фактическим расходом. Если окно неизвестно,
+QAgent сначала отправляет весь diff. При явной ошибке переполнения делится только
+непрочитанный фрагмент. Сама задача и обязательные инструкции должны помещаться в окно.
+
+При разбиении ревьюер получает список файлов и предыдущие выводы. Если они занимают
+слишком много места, модель готовит сводку. В журнале сохраняются исходные замечания
+с маскировкой известных секретов. Итоговое ревью сверяет связи между компонентами,
+контракты и повторяющийся код по рабочей копии. Блокирующее замечание на любом этапе
+требует исправления, даже если итоговый вердикт положительный.
+
+После паузы QAgent сверяет дерево Git и настройки с сохранёнными результатами.
+Изменение дерева или команд сбрасывает пройденные проверки. Смена модели, окна
+или инструкций ревью запускает повторное ревью. Прерванная команда может выполниться
+повторно. Проверки должны быть воспроизводимыми. Изменение внешней среды или
+игнорируемых файлов без изменения дерева Git автоматически не обнаруживается.
+В Unix запуск защищён файловой блокировкой через встроенный в Node.js SQLite,
+в Windows используется именованный канал. Закройте старую версию перед обновлением.
 
 ### Адаптивное исправление
 
@@ -137,9 +160,9 @@ npm exec --offline --yes=false -- prettier --write --ignore-unknown -- {files}
 ### Recoverable formatting and environment checks
 
 New implementation plans are requested in English, while task prompts and the interface may remain Russian. Existing saved plans are retained.
-A nonzero formatter exit is sent to the same bounded fix loop as a failed check, including when a developer requests an intermediate check. Unexpected HEAD changes, protected filenames and out-of-scope formatter edits still stop immediately. Set `maxFixAttempts` (1–10, default 3) to bound regular fix rounds per task attempt; repeated identical trees still stop early. Intermediate requested checks retain their separate limit.
+A nonzero formatter exit is sent to the same bounded fix loop as a failed check, including when a developer requests an intermediate check. Unexpected HEAD changes, protected filenames and out-of-scope formatter edits still stop immediately. Set `maxFixAttempts` (positive integer, default 3) to bound regular fix rounds per task attempt; repeated identical trees still stop early. Each requested command can run once plus the configured fix budget. Repeating it on an unchanged tree with unchanged guidance stops a loop.
 
-Optional `eslintFix: true` runs the locally installed ESLint with `--fix` on changed JS/TS/Svelte files in the closest workspace with a flat ESLint configuration. It does not install dependencies, and the normal lint command remains mandatory if configured. The option is off by default. Optional `preflight` is an array of argument arrays, e.g. `[["git","--version"],["node","--version"]]`. These user-selected environment checks run in the original repository before worktrees or model calls (also on resume), with a 60-second timeout each. Use read-only probes; they do not prove OS-specific integration tests can pass. New settings are saved with project profiles and new runs. Retrying an older formatting failure rechecks its existing worktree before editing.
+Optional `eslintFix: true` runs the locally installed ESLint with `--fix` on changed JS/TS/Svelte files in the closest workspace with a flat ESLint configuration. It does not install dependencies, and the normal lint command remains mandatory if configured. The option is off by default. Optional `preflight` is an array of argument arrays, e.g. `[["git","--version"],["node","--version"]]`. These user-selected environment checks run in the original repository before worktrees or model calls (also on resume for unfinished queues). Preflight and Git push use the configured command and idle timeouts. Use read-only probes; they do not prove OS-specific integration tests can pass. New settings are saved with project profiles and new runs. Retrying an older formatting failure rechecks its existing worktree before editing.
 
 ### Профили очередей и изменение запущенных очередей
 

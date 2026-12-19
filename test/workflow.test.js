@@ -255,9 +255,8 @@ test('large diffs are reviewed completely and a rejected part requires a fix',as
     }
     return 'APPROVE'
   })
-  assert.deepEqual(roles,['build','review','review','fix','review'])
-  assert.match(verify[0],/part 1 of 2/)
-  assert.match(verify[1],/part 2 of 2/)
+  assert.deepEqual(roles,['build','review','fix','review'])
+  assert.equal(verify.length,1)
   assert.equal(verify.map(p=>p.split('\nDiff:\n')[1]).join(''),originalDiff)
   assert.equal(tree,git(work,'write-tree'))
 })

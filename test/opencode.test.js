@@ -115,3 +115,37 @@ test('completed call records explicit session compactions and safe tool metadata
   assert.equal(task.calls[0].journal[0].name,'read')
   assert.doesNotMatch(JSON.stringify(task.calls[0]),/private transcript|private file contents/)
 })
+
+test('OpenCode reports typed errors and never accepts a cut-off approval',async()=>{
+  for(const [event,expected] of [
+    [{type:'error',error:{data:{message:'maximum context length exceeded token=hidden'}}},'CONTEXT_OVERFLOW'],
+    [{type:'error',message:'session not found'},'SESSION_MISSING'],
+    [{type:'error',message:'socket hang up'},'TRANSIENT'],
+    [{type:'step_start',sessionID:'review'},undefined],
+  ]) {
+    const task={work:process.cwd(),calls:[]}
+    const run={queues:[{tasks:[task]}],model:'mock'}
+    const script='console.log(JSON.stringify({type:"text",sessionID:"review",part:{text:"APPROVE"}}));console.log('+JSON.stringify(JSON.stringify(event))+')'
+    await assert.rejects(opencode({task,run,role:'review',prompt:'hello',save(){}},[process.execPath,'-e',script,'--']),error=>error.code===expected)
+    assert.doesNotMatch(JSON.stringify(task.calls),/hidden/)
+    assert.ok(!task.calls[0].success)
+  }
+})
+
+test('long productive calls pass the old step cap, stalled ones still stop',async()=>{
+  for(const progress of [true,false]){
+    const task={work:process.cwd(),calls:[]}
+    const run={queues:[{tasks:[task]}],model:'mock'}
+    const script=`
+      const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'test'}))
+      for(let i=0;i<125;i++){
+        send('tool_use',{tool:'read',state:{input:{filePath:'file'+(${progress}?i:0)}}})
+        send('step_finish',{})
+      }
+      send('text',{text:'done'})
+    `
+    const result=opencode({task,run,role:'build',prompt:'hello',save(){}},[process.execPath,'-e',script,'--'])
+    if(progress) assert.equal(await result,'done')
+    else await assert.rejects(result,/Repeated steps/)
+  }
+})

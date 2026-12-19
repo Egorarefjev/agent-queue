@@ -6,7 +6,7 @@ import { diagnostic } from './journal.js'
 
 const states={completed:'Готово',needs_attention:'Нужно исправить',deferred:'Отложена',running:'В работе / приостановлена',pending:'Ожидает'}
 const verdicts={APPROVE:'Одобрено',CHANGES_REQUIRED:'Требуются исправления',INVALID:'Неоднозначный ответ'}
-const quoted=text=>diagnostic(text,17000).split(/\r?\n/).map(line=>'> '+line).join('\n')
+const quoted=text=>diagnostic(text,Infinity).split(/\r?\n/).map(line=>'> '+line).join('\n')
 
 export function renderReport(run) {
   const lines=['# '+run.queues.map(q=>q.name).join(' · '),'','Запуск: '+run.id]
@@ -37,11 +37,11 @@ export function renderReport(run) {
       if(task.reviews?.length) {
         lines.push('','**Ревью**')
         for(const review of task.reviews) {
-          lines.push('','Вердикт: '+(review.parts?'Часть '+review.part+' / '+review.parts+' · ':'')+(verdicts[review.verdict]??review.verdict)+' · дерево '+review.tree.slice(0,12))
+          lines.push('','Вердикт: '+(review.final?'Итоговое ревью · ':review.parts?'Часть '+review.part+' / '+review.parts+' · ':'')+(verdicts[review.verdict]??review.verdict)+' · дерево '+review.tree.slice(0,12))
           if(review.notes) lines.push('',quoted(review.notes))
         }
       } else if(task.state==='completed') lines.push('','Текст ревью не был сохранён этой версией.')
-      if(task.error) lines.push('','**Причина остановки**','',quoted(task.error))
+      if(task.error) lines.push('','**Причина остановки**','',quoted(task.errorDetail??task.error))
       if(task.lastIssue?.message) lines.push('',quoted(task.lastIssue.message))
     }
   }

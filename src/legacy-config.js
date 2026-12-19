@@ -18,7 +18,12 @@ export function importLegacyConfig(value) {
     } else throw Error('Некорректные команды: ' + key)
   }
   if (typeof value.eslintFix === 'boolean') result.eslintFix=value.eslintFix
-  if (Number.isInteger(value.maxFixAttempts) && value.maxFixAttempts>=1 && value.maxFixAttempts<=10) result.maxFixAttempts=String(value.maxFixAttempts)
+  for (const key of ['maxFixAttempts','contextLimit','fixContextThreshold','idleTimeout','agentTimeout','commandTimeout']) {
+    if (Number.isSafeInteger(value[key]) || typeof value[key]==='string') result[key]=String(value[key])
+  }
+  for (const key of ['instructions','planPrompt','buildPrompt','reviewPrompt']) {
+    if(typeof value[key]==='string') result[key]=value[key]
+  }
   if (typeof value.plan === 'boolean') result.plan = value.plan
   if (typeof value.chain === 'boolean') result.chain = value.chain
   // Push is a separate explicit decision in the new UI.

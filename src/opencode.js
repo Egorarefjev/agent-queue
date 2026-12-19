@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
 import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from './journal.js'
@@ -11,6 +12,14 @@ export function opencodeInvocation(args, windows = process.platform === 'win32')
     throw Error('OpenCode .cmd launcher path or argument contains spaces or special characters; use a native executable')
   }
   return {args:['cmd.exe','/d','/v:off','/s','/c',args.join(' ')],windowsVerbatimArguments:true}
+}
+
+function providerError(message) {
+  const error=Error(diagnostic(message,Infinity))
+  if(/context[_ ](?:length[_ ]exceeded|overflow|window exceeded)|maximum context length|prompt (?:is )?too long|too many input tokens|ContextOverflowError/i.test(message)) error.code='CONTEXT_OVERFLOW'
+  else if(/session.*(?:not found|does not exist)|(?:unknown|missing) session/i.test(message)) error.code='SESSION_MISSING'
+  else if(/ECONNRESET|EPIPE|socket hang up|temporarily unavailable/i.test(message)) error.code='TRANSIENT'
+  return error
 }
 
 export async function opencode({run, task, role, prompt, signal, save, sessionDecision}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
@@ -36,8 +45,9 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
   let lastSavedAt = 0
   function persist() { lastSavedAt = Date.now(); save() }
   persist()
-  let answer = ''
-  const stderr=checkDiagnostics()
+  let answer = '', stalledSteps=0
+  const toolsSeen=new Set()
+  const stderr=checkDiagnostics(run.contextLimit)
   try {
     const invocation = opencodeInvocation(args)
     const {code} = await execute(task.work, invocation.args, {
@@ -53,8 +63,9 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
         if (!line.trim()) return
         const event = JSON.parse(line)
         if (event.type === 'error') {
-          recordJournal(call,{at:Date.now(),kind:'error',error:diagnostic(event.error?.data?.message??event.error?.name??event.message??'OpenCode reported an error',64000)})
-          throw Error('OpenCode reported an error')
+          const error=providerError(event.error?.data?.message??event.error?.name??event.message??'OpenCode reported an error')
+          if(event.error?.name==='ContextOverflowError') error.code='CONTEXT_OVERFLOW'
+          throw error
         }
         const part = event.part || {}
         const id = event.sessionID || part.sessionID
@@ -72,6 +83,12 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
         call.lastOutputAt = at
         if (event.type === 'tool_use') {
           const tool = typeof part.tool === 'string' ? part.tool.slice(0,80) : 'unknown'
+          // Only hash tool arguments in memory. Never log them.
+          const fingerprint=createHash('sha256').update(JSON.stringify([tool,part.state?.input])).digest('hex')
+          if(!toolsSeen.has(fingerprint)) {
+            toolsSeen.add(fingerprint)
+            stalledSteps=0
+          }
           const key = 'tool:' + tool
           call.tools[key] = (call.tools[key] || 0) + 1
           call.lastTool = {name:tool,at}
@@ -79,7 +96,10 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
           call.lastEvent = {kind:'tool_use',at}
           persist()
         } else if (event.type === 'step_finish') {
-          if (++call.steps > 120) throw Error('Step limit exceeded')
+          call.steps++
+          // Retain the old runaway guard for repetitive steps without a deadline.
+          if (!run.agentTimeout && ++stalledSteps > 120) throw Error('Repeated steps without new tool activity')
+          if(part.reason==='length') throw Error('OpenCode response stopped at the output limit')
           call.stepOpen = false
           recordStep(call,part,at)
           call.lastEvent = {kind:'step_finish',at}
@@ -91,13 +111,16 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
         }
       },
     })
-    if (code !== 0 || !call.session || !answer.trim()) throw Error('Incomplete OpenCode response')
+    if (code !== 0 || !call.session || call.stepOpen || !answer.trim()) {
+      throw providerError(stderr.full() || 'Incomplete OpenCode response')
+    }
     call.success = true
     return answer.trim()
   } catch(error) {
     if(!signal?.aborted) {
       const output=stderr.full()
-      if(output||!call.journal?.some(e=>e.kind==='error')) recordJournal(call,{at:Date.now(),kind:'error',error:[diagnostic(error.message,64000),output].filter(Boolean).join('\n')})
+      const message=error instanceof SyntaxError?'Invalid event data':diagnostic(error.message,Infinity)
+      recordJournal(call,{at:Date.now(),kind:'error',error:output&&output!==message?message+'\n'+output:message})
     }
     throw error
   } finally {

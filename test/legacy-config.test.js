@@ -20,3 +20,8 @@ test('imports old queue settings and exact multi-argument checks, ignoring arbit
   assert.deepEqual(result.checks.split('\n').map(JSON.parse),checks)
   assert.throws(()=>importLegacyConfig({checks:[['npm',42]]}),/Некорректные/)
 })
+
+test('import preserves context, prompts, timeouts and the selected fix budget',()=>{
+  const values={contextLimit:262144,maxFixAttempts:15,agentTimeout:0,fixContextThreshold:0,reviewPrompt:'Read contracts'}
+  assert.deepEqual(importLegacyConfig(values),Object.fromEntries(Object.entries(values).map(([k,v])=>[k,String(v)])))
+})

@@ -21,7 +21,7 @@ function errorText(error) {
     .replace('Expected an absolute path for workDirectory','Укажите абсолютный путь к папке рабочих копий.')
     .replace('Each formatter must have exactly one {files} argument','Каждая команда форматирования должна содержать один аргумент {files}.')
     .replace('Invalid context limit','Укажите целое положительное число токенов контекста.')
-    .replace('Invalid fix budget','Укажите от 1 до 10 попыток исправления.')
+    .replace('Invalid fix budget','Укажите целое положительное число попыток исправления.')
     .replace('Invalid fix context threshold','Порог новой сессии должен быть от 0 до 100%.')
     .replace('Select queues','Выберите хотя бы одну очередь.')
     .replace('Expected tasks','В выбранной очереди нет задач.')
@@ -454,7 +454,7 @@ function taskDetails(parent,run,t,key,live) {
     const verdicts={APPROVE:'Одобрено',CHANGES_REQUIRED:'Требуются исправления',INVALID:'Неоднозначный ответ'}
     item(d,'summary','Ревью · '+(t.reviews.at(-1).parts?'По частям':verdicts[t.reviews.at(-1).verdict]))
     for(const review of t.reviews) {
-      item(d,'strong',(review.parts?'Часть '+review.part+' / '+review.parts+' · ':'')+verdicts[review.verdict])
+      item(d,'strong',(review.final?'Итоговое ревью · ':review.parts?'Часть '+review.part+' / '+review.parts+' · ':'')+verdicts[review.verdict])
       if(review.notes) item(d,'p',review.notes)
     }
   }
