@@ -72,3 +72,9 @@ test('large context retains mid-stream diagnostics beyond the old capture limit'
   assert.match(capture.full(),/contract mismatch/)
   assert.doesNotMatch(capture.full(),/private/)
 })
+
+test('read telemetry stores requested range and byte count without file content',()=>{
+  const call={}
+  toolJournal(call,{tool:'read',state:{input:{filePath:'a.js',offset:20,limit:10},output:'тест'}},process.cwd(),1)
+  assert.deepEqual(call.journal[0],{at:1,kind:'tool',name:'read',file:'a.js',offset:20,limit:10,outputBytes:8})
+})

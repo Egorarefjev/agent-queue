@@ -5,6 +5,8 @@ import { diagnostic } from './journal.js'
 // The verdict must be an explicit, unambiguous final line, not a word
 // mentioned in the review body or a guess based on natural language.
 export const reviewInstructions = 'Review correctness, tests, edge cases, reuse and architecture. ' +
+  'Critical and major defects both block approval. Report each on a separate line starting CRITICAL: or MAJOR: with the location, concrete impact and required correction. ' +
+  'Major includes broken requirements, incorrect results, incompatible contracts, material regressions or missing failure handling with a demonstrated consequence. Minor polish and speculative concerns are optional. ' +
   'Give concise findings and optional non-blocking observations first. End with exactly one standalone verdict line: ' +
   'APPROVE if there are no blocking issues, or CHANGES_REQUIRED if there are blocking issues. ' +
   'For CHANGES_REQUIRED, describe the concrete required fixes before the verdict. Non-blocking observations must not require changes.'
@@ -17,6 +19,7 @@ export function parseReview(answer) {
   if(markers.length!==1||markers[0]!==verdict||(verdict==='CHANGES_REQUIRED'&&!notes)) {
     return {verdict:'INVALID',notes:answer.trim()}
   }
+  if(verdict==='APPROVE' && /^\s*(?:[-*]\s*)?(?:\*\*)?(?:CRITICAL|MAJOR):/im.test(notes)) return {verdict:'CHANGES_REQUIRED',notes}
   return {verdict,notes}
 }
 

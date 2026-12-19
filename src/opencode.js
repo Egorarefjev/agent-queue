@@ -47,6 +47,7 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
   persist()
   let answer = '', stalledSteps=0
   const toolsSeen=new Set()
+  let repeatedSince, usedTool=false, progressed=false
   const stderr=checkDiagnostics(run.contextLimit)
   try {
     const invocation = opencodeInvocation(args)
@@ -83,11 +84,18 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
         call.lastOutputAt = at
         if (event.type === 'tool_use') {
           const tool = typeof part.tool === 'string' ? part.tool.slice(0,80) : 'unknown'
-          // Only hash tool arguments in memory. Never log them.
-          const fingerprint=createHash('sha256').update(JSON.stringify([tool,part.state?.input])).digest('hex')
-          if(!toolsSeen.has(fingerprint)) {
-            toolsSeen.add(fingerprint)
-            stalledSteps=0
+          usedTool=true
+          const state=part.state??{}
+          // Varying a failed request or a search returning the same result
+          // is not progress. Keep only digests, never the returned source.
+          if(state.status!=='error' && !state.error) {
+            const edit=['edit','write','apply_patch','multiedit'].includes(tool)
+            const evidence=edit ? state.input : state.output??state.input
+            const fingerprint=createHash('sha256').update(JSON.stringify([tool,evidence])).digest('hex')
+            if(!toolsSeen.has(fingerprint)) {
+              toolsSeen.add(fingerprint)
+              progressed=true
+            }
           }
           const key = 'tool:' + tool
           call.tools[key] = (call.tools[key] || 0) + 1
@@ -97,16 +105,25 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
           persist()
         } else if (event.type === 'step_finish') {
           call.steps++
-          // Retain the old runaway guard for repetitive steps without a deadline.
-          if (!run.agentTimeout && ++stalledSteps > 120) throw Error('Repeated steps without new tool activity')
+          if(progressed) {
+            stalledSteps=0
+            repeatedSince=undefined
+          } else {
+            if(usedTool) repeatedSince??=at
+            stalledSteps++
+          }
+          const stalled=(usedTool&&!progressed && at-repeatedSince>=run.idleTimeout) ||
+            (!run.agentTimeout && stalledSteps>=120 && part.reason!=='stop')
+          usedTool=progressed=false
           if(part.reason==='length') throw Error('OpenCode response stopped at the output limit')
           call.stepOpen = false
           recordStep(call,part,at)
           call.lastEvent = {kind:'step_finish',at}
           persist()
+          if(stalled) throw Object.assign(Error('Repeated steps without new tool activity'),{code:'TOOL_LOOP'})
         } else if (['step_start','text','reasoning'].includes(event.type)) {
           call.lastEvent = {kind:event.type,at}
-          if (event.type === 'step_start') call.stepOpen = true
+          if (event.type === 'step_start') {call.stepOpen = true;answer=''}
           if (event.type !== 'reasoning' || at-lastSavedAt >= 2000) persist()
         }
       },

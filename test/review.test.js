@@ -98,3 +98,10 @@ test('long inter-part notes are consolidated without losing the original blockin
   assert.equal(result,notes)
   assert.equal(task.reviews[0].notes,notes)
 })
+
+test('explicit major and critical findings override a contradictory approval',()=>{
+  for(const severity of ['MAJOR','CRITICAL']) {
+    assert.equal(parseReview(severity+': lost version on concurrent update\nAPPROVE').verdict,'CHANGES_REQUIRED')
+  }
+  assert.equal(parseReview('Minor: optional rename\nAPPROVE').verdict,'APPROVE')
+})

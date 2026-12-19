@@ -149,3 +149,33 @@ test('long productive calls pass the old step cap, stalled ones still stop',asyn
     else await assert.rejects(result,/Repeated steps/)
   }
 })
+
+test('failed tools with varying inputs cannot mask a loop',async()=>{
+  const task={work:process.cwd(),calls:[]}
+  const run={queues:[{tasks:[task]}],model:'mock'}
+  const script=`
+    const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'test'}))
+    for(let i=0;i<125;i++){
+      send('tool_use',{tool:'read',state:{status:'error',input:{filePath:'file'+i},error:'missing'}})
+      send('step_finish',{})
+    }
+    send('text',{text:'done'})
+  `
+  await assert.rejects(opencode({task,run,role:'build',prompt:'hello',save(){}},[process.execPath,'-e',script,'--']),{code:'TOOL_LOOP'})
+})
+
+test('intermediate narration does not swallow the final check request',async()=>{
+  const task={work:process.cwd(),calls:[]}
+  const run={queues:[{tasks:[task]}],model:'mock'}
+  const script=`
+    const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'test'}))
+    send('step_start',{})
+    send('text',{text:'Inspecting code'})
+    send('tool_use',{tool:'read',state:{input:{filePath:'a'}}})
+    send('step_finish',{})
+    send('step_start',{})
+    send('text',{text:'CHECK 0'})
+    send('step_finish',{reason:'stop'})
+  `
+  assert.equal(await opencode({task,run,role:'build',prompt:'hello',save(){}},[process.execPath,'-e',script,'--']),'CHECK 0')
+})
