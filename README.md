@@ -233,3 +233,9 @@ bounds recovery. Restarting clears the engine's active inference state and can
 affect other clients. Busy servers are not forcibly stopped. If authentication
 is enabled, supply POLYSTRATA_API_KEY in the QAgent environment. A stopped
 HTTP server must be started separately. Persistent failures require attention.
+
+New queue branches use a readable transliteration of the queue name and a short
+run identifier, e.g. `queue/versii-zadach-abcdef12`. For generic numbered
+queues the first task supplies the label. The first line of the task becomes
+the commit subject. Use a short public title and keep private details out of
+queue names and task headings. Resuming a run preserves its saved branch.

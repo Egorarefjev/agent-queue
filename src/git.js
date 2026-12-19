@@ -1,3 +1,4 @@
+import { commitSubject } from './git-names.js'
 import { constants } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -81,7 +82,7 @@ export function snapshot(work, base, {checkWhitespace=true} = {}) {
 export function publish(run, queue, task, tree, save) {
   if (!task.intent) {
     if (queue.tip !== task.base || snapshot(task.work, task.base) !== tree) throw Error('Files changed after review')
-    const commit = git(task.work, 'commit-tree', tree, '-p', task.base, '-m', 'queue: ' + task.id)
+    const commit = git(task.work, 'commit-tree', tree, '-p', task.base, '-m', commitSubject(task))
     task.intent = {commit, tree}
     save()
   }
