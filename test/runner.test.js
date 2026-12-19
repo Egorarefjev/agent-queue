@@ -294,3 +294,25 @@ test('manual push publishes only verified queue commits without resuming or enab
   git(repo,'update-ref','refs/heads/'+q.branch,q.initial)
   await assert.rejects(pushQueue(root,run.id,0),/Queue branch changed externally/)
 })
+
+test('retry of the legacy diff limit reviews the existing work without rebuilding',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  save(file,data)
+  await start({agent:async ctx=>{
+    if(ctx.role==='review')throw Error('Split task for full review')
+    return agent(ctx)
+  }})
+  const failed=read(file),task=failed.queues[0].tasks[0]
+  assert.equal(task.error,'Split task for full review')
+  task.phase='verify:0'
+  save(file,failed)
+  const roles=[]
+  await start({retry:{queue:0,id:'a'},agent:async ({role})=>{
+    roles.push(role)
+    return 'APPROVE'
+  }})
+  assert.deepEqual(roles,['review'])
+  assert.equal(read(file).queues[0].tasks[0].state,'completed')
+})

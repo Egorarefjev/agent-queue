@@ -6,7 +6,7 @@ import { formatChanges } from './format.js'
 import { checkDiagnostics, diagnostic } from './journal.js'
 import { fixDecision } from './context.js'
 import { startPhase } from './telemetry.js'
-import { parseReview, reviewInstructions } from './review.js'
+import { parseReview, reviewInstructions, reviewParts } from './review.js'
 
 export async function develop(ctx, agent = opencode) {
   const {task, queue, signal, save, verifyExisting=false, refresh=()=>ctx.run} = ctx
@@ -129,27 +129,34 @@ export async function develop(ctx, agent = opencode) {
     if (!issue && tree !== snapshot(task.work,task.base)) issue = 'Checks changed files'
     if (!issue) {
       const diff = git(task.work,'diff','--cached','--no-ext-diff',task.base)
-      if (diff.length > 60000) throw Error('Split task for full review')
-      const reviewPrompt=brief+'\n'+reviewInstructions+'\nDiff:\n'+diff
-      let review
-      for(let clarification=0;clarification<2;clarification++) {
-        const answer=await ask('review',reviewPrompt+(clarification?'\nThe previous response was ambiguous. Return a clear review with exactly one final verdict line.':''))
-        review=parseReview(answer)
-        ;(task.reviews??=[]).push({at:Date.now(),tree,verdict:review.verdict,notes:diagnostic(review.notes,16000)})
-        if(task.reviews.length>20) task.reviews.shift()
-        save()
-        if(review.verdict!=='INVALID') break
+      const parts=reviewParts(diff,verification.contextLimit)
+      const changes=[]
+      for(const [index,part] of parts.entries()) {
+        const scope=parts.length>1 ? '\nReview part '+(index+1)+' of '+parts.length+
+          ' of the same changeset. Inspect related files for context and cross-file issues. Review every change in this part.'+
+          (part.continuation?'\nContinuation of '+part.continuation:'') : ''
+        const reviewPrompt=brief+'\n'+reviewInstructions+scope+'\nDiff:\n'+part.text
+        let review
+        for(let clarification=0;clarification<2;clarification++) {
+          const answer=await ask('review',reviewPrompt+(clarification?'\nThe previous response was ambiguous. Return a clear review with exactly one final verdict line.':''))
+          review=parseReview(answer)
+          ;(task.reviews??=[]).push({at:Date.now(),tree,verdict:review.verdict,notes:diagnostic(review.notes,16000),...(parts.length>1?{part:index+1,parts:parts.length}:{})})
+          if(task.reviews.length>20) task.reviews.shift()
+          save()
+          if(review.verdict!=='INVALID') break
+        }
+        if(review.verdict==='INVALID') {
+          task.lastIssue={at:Date.now(),phase:'review',message:'Reviewer did not provide an unambiguous verdict.'}
+          save()
+          throw Error('Ambiguous review verdict')
+        }
+        if(review.verdict==='CHANGES_REQUIRED') changes.push(diagnostic(review.notes,16000))
       }
-      if(review.verdict==='INVALID') {
-        task.lastIssue={at:Date.now(),phase:'review',message:'Reviewer did not provide an unambiguous verdict.'}
-        save()
-        throw Error('Ambiguous review verdict')
-      }
-      if(review.verdict==='APPROVE') {
+      if(!changes.length) {
         if(verificationKey(verification)!==verificationKey(refresh())) {verifyOnly=true;continue}
         delete task.lastIssue;return tree
       }
-      issue = diagnostic(review.notes,16000)
+      issue = changes.join('\n\n')
     }
     if(verificationKey(verification)!==verificationKey(refresh())) {verifyOnly=true;continue}
     task.lastIssue={at:Date.now(),phase:task.phase,message:diagnostic(issue,17000)}

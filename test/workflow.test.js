@@ -223,3 +223,41 @@ test('configured fix budget limits changes even when each attempt differs',async
   }),/Fix budget exhausted/)
   assert.deepEqual(roles,['build','fix'])
 })
+
+test('large diffs are reviewed completely and a rejected part requires a fix',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-large-review-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'Original task',base:git(work,'rev-parse','HEAD'),needs:[],results:[]}
+  const run={contextLimit:262144,setup:[],checks:[]}
+  const roles=[]
+  const verify=[]
+  let fixed=false, originalDiff
+  const tree=await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt})=>{
+    roles.push(role)
+    if(role==='build'){
+      fs.writeFileSync(join(work,'large.txt'),'x'.repeat(140000)+'\nEND_OF_DIFF\n')
+      return 'Done'
+    }
+    if(role==='fix'){
+      assert.match(prompt,/Fix the ending/)
+      fs.writeFileSync(join(work,'large.txt'),'fixed\n')
+      fixed=true
+      return 'Fixed'
+    }
+    if(!fixed){
+      originalDiff=git(work,'diff','--cached','--no-ext-diff',task.base)
+      verify.push(prompt)
+      if(prompt.includes('END_OF_DIFF'))return 'Fix the ending\nCHANGES_REQUIRED'
+    }
+    return 'APPROVE'
+  })
+  assert.deepEqual(roles,['build','review','review','fix','review'])
+  assert.match(verify[0],/part 1 of 2/)
+  assert.match(verify[1],/part 2 of 2/)
+  assert.equal(verify.map(p=>p.split('\nDiff:\n')[1]).join(''),originalDiff)
+  assert.equal(tree,git(work,'write-tree'))
+})
