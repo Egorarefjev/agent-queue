@@ -417,7 +417,7 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   if(c.session) item(head,'small','Сессия '+c.session.slice(0,12)).title=c.session
   if(c.sessionDecision) {
     const d=c.sessionDecision
-    const reason={threshold:'достигнут порог контекста',below_threshold:'ниже порога',unknown:'контекст неизвестен',disabled:'адаптация отключена',no_session:'нет предыдущей сессии',model_changed:'модель изменена',instructions_changed:'изменены инструкции'}[d.reason]
+    const reason={review_fix:'исправление замечаний ревью',threshold:'достигнут порог контекста',below_threshold:'ниже порога',unknown:'контекст неизвестен',disabled:'адаптация отключена',no_session:'нет предыдущей сессии',model_changed:'модель изменена',instructions_changed:'изменены инструкции'}[d.reason]
     item(box,'small',(d.fresh?'Новая сессия':'Продолжение сессии')+' · '+(reason??'')+(Number.isFinite(d.percent)?' · '+d.percent.toFixed(1)+'% из '+d.threshold+'%':''))
   }
   if(c.compactions) item(box,'small','Подтверждённых сжатий в сессии: '+c.compactions.count)

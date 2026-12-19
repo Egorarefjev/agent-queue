@@ -260,3 +260,43 @@ test('large diffs are reviewed completely and a rejected part requires a fix',as
   assert.equal(verify.map(p=>p.split('\nDiff:\n')[1]).join(''),originalDiff)
   assert.equal(tree,git(work,'write-tree'))
 })
+
+test('review corrections isolate development history and preserve every blocker through recovery',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-review-fix-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'Original requirements',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+  const run={plan:true,setup:[],checks:[[process.execPath,'-e','process.exit(0)']],instructions:'Shared rules',buildPrompt:'Developer rules',reviewPrompt:'Reviewer rules'}
+  const roles=[]
+  const file=join(work,'schema.sql')
+  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,sessionDecision})=>{
+    roles.push(role)
+    if(role==='plan')return 'Full original plan'
+    if(role==='build'){
+      assert.match(prompt,/Full original plan/)
+      task.session='development'
+      fs.writeFileSync(file,'initial')
+      return 'Implementation summary'
+    }
+    if(role==='review'){
+      assert.match(prompt,/Full original plan/)
+      return roles.length===3?'MAJOR: fix schema.sql\nCRITICAL: preserve ownership\nCHANGES_REQUIRED':'APPROVE'
+    }
+    assert.equal(task.session,null)
+    assert.equal(sessionDecision.reason,'review_fix')
+    for(const text of ['Original requirements','Shared rules','Developer rules','MAJOR: fix schema.sql','CRITICAL: preserve ownership'])assert.ok(prompt.includes(text))
+    assert.doesNotMatch(prompt,/Full original plan|Implementation summary|Reviewer rules|Implement in place/)
+    task.session='correction'
+    if(roles.length===4)throw Object.assign(Error('retry'),{code:'TRANSIENT'})
+    assert.equal(fs.readFileSync(file,'utf8'),'initial')
+    fs.writeFileSync(file,'corrected')
+    return 'Fixed constraint'
+  })
+  assert.deepEqual(roles,['plan','build','review','fix','fix','review'])
+  assert.equal(task.fixAttempts,1)
+  assert.equal(task.summary,'Implementation summary\nFixed constraint')
+  assert.equal(task.results.length,2)
+})
