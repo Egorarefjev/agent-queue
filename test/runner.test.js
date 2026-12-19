@@ -566,3 +566,14 @@ test('CUDA OOM retries only the interrupted review once and never approves a sec
     assert.equal(responses.length,0)
   }
 })
+
+test('resuming a legacy named branch publishes a readable commit without renaming it',async t=>{
+  const {start,file,repo}=fixture(t)
+  const data=read(file),q=data.queues[0]
+  q.branch='queue/'+data.id+'-1'
+  q.tasks.length=1
+  q.tasks[0].prompt='# Сохранить версии конфигураций\nПриватные детали'
+  save(file,data)
+  await start({agent})
+  assert.equal(git(repo,'log','-1','--format=%s',q.branch),'Сохранить версии конфигураций')
+})

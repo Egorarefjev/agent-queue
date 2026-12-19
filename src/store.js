@@ -1,3 +1,4 @@
+import { queueBranch } from './git-names.js'
 import fs from 'node:fs'
 import { localPort } from './polystrata.js'
 import path from 'node:path'
@@ -86,7 +87,7 @@ export function prepare(config) {
       const run = createRun(tasks)
       if (!name?.trim() || tasks.some(t => !t.prompt?.trim())) throw Error('Missing name or prompt')
       return {
-        name, ...(settings ? {profile, settings:prepareSettings(settings)} : {}), branch: 'queue/' + id + '-' + (i + 1),
+        name, ...(settings ? {profile, settings:prepareSettings(settings)} : {}), branch: queueBranch(name,tasks[0],id,i),
         tasks: run.map((t, j) => ({...t, prompt: tasks[j].prompt, calls: [], results: []})),
       }
     }),
