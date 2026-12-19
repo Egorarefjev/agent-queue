@@ -53,6 +53,7 @@
     <label>Модель<input id="model" placeholder="provider/model"></label>
     <label>Исполняемый файл или .cmd<input id="opencodeExecutable" placeholder="opencode из PATH"></label>
     <label>Конфигурация<input id="opencodeConfig" placeholder="Путь к opencode.json"></label>
+    <label>Порт локальной PolyStrata для перезапуска модели при нехватке VRAM (пусто — выключено)<input id="polystrataPort" type="number" min="1" max="65535" placeholder="Например, 8080"></label>
     <label>Папка данных<input id="opencodeData" placeholder="XDG_DATA_HOME"></label>
     <label>Размер контекста (токены)<input id="contextLimit" type="number" min="1" step="1" placeholder="Из opencode.json"></label>
     <label>Новая сессия fix при заполнении, %<input id="fixContextThreshold" type="number" min="0" max="100" step="1" value="70"></label>

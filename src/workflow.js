@@ -3,7 +3,8 @@ import { git, snapshot } from './git.js'
 import { execute } from './process.js'
 import { opencode } from './opencode.js'
 import { formatChanges } from './format.js'
-import { checkDiagnostics, diagnostic } from './journal.js'
+import { reloadModel } from './polystrata.js'
+import { checkDiagnostics, diagnostic, recordJournal } from './journal.js'
 import { fixDecision, estimateTokens, inputBudget } from './context.js'
 import { startPhase } from './telemetry.js'
 import { reviewChanges } from './review.js'
@@ -63,13 +64,22 @@ export async function develop(ctx, agent = opencode) {
       signal.throwIfAborted()
       const lostSession=resuming&&['CONTEXT_OVERFLOW','SESSION_MISSING'].includes(error.code)
       const loop=error.code==='TOOL_LOOP'
-      if(!recovered && (loop || lostSession || error.code==='TRANSIENT')) {
+      const oom=error.code==='CUDA_OOM'
+      if(oom&&!recovered) {
+        const call=task.calls?.at(-1)
+        await reloadModel(settings,signal,name=>{
+          if(call) recordJournal(call,{kind:'recovery',at:Date.now(),name})
+          save()
+        })
+        signal.throwIfAborted()
+      }
+      if(!recovered && (oom || loop || lostSession || error.code==='TRANSIENT')) {
         // A transport error may arrive after an edit. Start a fresh conversation
         // over the same files and inspect partial work before continuing.
         const writing=role==='build'||role==='fix'
         if(writing) task.session=null
         const hint=loop?'The previous session repeated tools without new results. Use the existing evidence, change approach and finish the requested stage. Do not repeat broad searches.\n':''
-        const status=loop&&role==='build'?git(task.work,'status','--short','--untracked-files=all'):''
+        const status=(oom||loop)&&role==='build'?git(task.work,'status','--short','--untracked-files=all'):''
         const continuation=role==='build'?'Continue interrupted work. Inspect existing files before editing.\n':''
         return ask(role,continuation+hint+(status?'Changed files (data):\n'+status+'\n':'')+request,settings,true)
       }

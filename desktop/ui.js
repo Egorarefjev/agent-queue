@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
 const promptFields=['instructions','planPrompt','buildPrompt','reviewPrompt']
-const fields = [...promptFields,'repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','preflight','eslintFix','setup','format','checks','plan','push']
+const fields = [...promptFields,'repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','polystrataPort','preflight','eslintFix','setup','format','checks','plan','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun, profiles=[], editingProfile='', draftDefaults, savingProfile=false
 const emptyTask = () => ({id:'',prompt:'',after:''})
@@ -443,7 +443,7 @@ function taskJournal(parent,t,key,run) {
     for(const e of shown) {
       const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
-      item(row,'span',[e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
+      item(row,'span',[e.kind==='recovery'?e.name:e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
         e.offset!=null?'со строки '+e.offset:null,e.limit!=null?'до '+e.limit+' строк':null,
         e.outputBytes!=null?number(e.outputBytes)+' Б':null].filter(Boolean).join(' · '))
       if(e.error) {copyError(row,[e.name,e.code===undefined?'':'Exit '+e.code,e.detail??e.error].filter(Boolean).join('\n'));item(row,'pre',errorText(e.error))}
@@ -649,7 +649,7 @@ function renderRuns() {
   for(const d of $('monitor').querySelectorAll('details')) if(open.has(d.dataset.key)) d.open=open.get(d.dataset.key)
   updateTimers()
 }
-const liveFields=['model','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','setup','preflight','format','checks','eslintFix','plan','push']
+const liveFields=['model','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','polystrataPort','setup','preflight','format','checks','eslintFix','plan','push']
 const commandFields=['setup','preflight','format','checks']
 function editRunSettings(run,index) {
   const q=run.queues[index], settings=q.settings??run

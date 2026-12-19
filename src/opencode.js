@@ -14,9 +14,11 @@ export function opencodeInvocation(args, windows = process.platform === 'win32')
   return {args:['cmd.exe','/d','/v:off','/s','/c',args.join(' ')],windowsVerbatimArguments:true}
 }
 
+const cudaOOM=/cudaMemGetInfo:\s*out of memory|CUDA(?: error)?[: ]+out of memory|cudaErrorMemoryAllocation/i
 function providerError(message) {
   const error=Error(diagnostic(message,Infinity))
-  if(/context[_ ](?:length[_ ]exceeded|overflow|window exceeded)|maximum context length|prompt (?:is )?too long|too many input tokens|ContextOverflowError/i.test(message)) error.code='CONTEXT_OVERFLOW'
+  if(cudaOOM.test(message)) error.code='CUDA_OOM'
+  else if(/context[_ ](?:length[_ ]exceeded|overflow|window exceeded)|maximum context length|prompt (?:is )?too long|too many input tokens|ContextOverflowError/i.test(message)) error.code='CONTEXT_OVERFLOW'
   else if(/session.*(?:not found|does not exist)|(?:unknown|missing) session/i.test(message)) error.code='SESSION_MISSING'
   else if(/ECONNRESET|EPIPE|socket hang up|temporarily unavailable/i.test(message)) error.code='TRANSIENT'
   return error
@@ -64,7 +66,9 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
         if (!line.trim()) return
         const event = JSON.parse(line)
         if (event.type === 'error') {
-          const error=providerError(event.error?.data?.message??event.error?.name??event.message??'OpenCode reported an error')
+          const message=event.error?.data?.message??event.error?.message??event.message??event.error?.name??'OpenCode reported an error'
+          const body=event.error?.data?.responseBody??event.error?.responseBody
+          const error=providerError(cudaOOM.test(JSON.stringify(body))?'CUDA: out of memory':String(message))
           if(event.error?.name==='ContextOverflowError') error.code='CONTEXT_OVERFLOW'
           throw error
         }

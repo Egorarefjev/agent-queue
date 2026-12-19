@@ -539,3 +539,30 @@ test('a tool loop recovers once with original task, plan and partial work',async
   assert.equal(builds,2)
   assert.equal(read(file).queues[0].tasks[0].state,'completed')
 })
+
+test('CUDA OOM retries only the interrupted review once and never approves a second failure',async t=>{
+  const original=globalThis.fetch
+  t.after(()=>{globalThis.fetch=original})
+  for(const persistent of [false,true]){
+    const {start,file}=fixture(t)
+    const data=read(file)
+    const q=data.queues[0]
+    q.tasks.length=1
+    ;(q.settings??data).polystrataPort=8080
+    save(file,data)
+    const health={service:'strata',model:'test',loaded:true}
+    const responses=[health,{status:'unloaded'},{status:'loaded'},health]
+    globalThis.fetch=async()=>Response.json(responses.shift())
+    const roles=[]
+    await start({agent:async ctx=>{
+      roles.push(ctx.role)
+      if(ctx.role==='review'&&(persistent||roles.length===2)) throw Object.assign(Error('cudaMemGetInfo: out of memory'),{code:'CUDA_OOM'})
+      return agent(ctx)
+    }})
+    const task=read(file).queues[0].tasks[0]
+    assert.deepEqual(roles,['build','review','review'])
+    assert.equal(task.state,persistent?'needs_attention':'completed')
+    assert.equal(!!task.commit,!persistent)
+    assert.equal(responses.length,0)
+  }
+})

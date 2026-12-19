@@ -14,6 +14,8 @@ test('run settings persist separately from stale progress, validate changes and 
   const file=join(root,run.id+'.json')
   save(file,run)
   const stale=read(file)
+  assert.equal(updateRunSettings(root,run.id,0,{polystrataPort:'8080'}).queues[0].settings.polystrataPort,8080)
+  assert.equal(updateRunSettings(root,run.id,0,{polystrataPort:''}).queues[0].settings.polystrataPort,null)
   assert.throws(()=>updateRunSettings(root,run.id,0,{repo:join(root,'other')}),/Immutable/)
   assert.throws(()=>updateRunSettings(root,run.id,0,{base:'main'}),/Immutable/)
   assert.throws(()=>updateRunSettings(root,run.id,0,{checks:[]}),/check/)
