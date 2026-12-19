@@ -416,7 +416,7 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   if(c.session) item(head,'small','Сессия '+c.session.slice(0,12)).title=c.session
   if(c.sessionDecision) {
     const d=c.sessionDecision
-    const reason={threshold:'достигнут порог контекста',below_threshold:'ниже порога',unknown:'контекст неизвестен',disabled:'адаптация отключена',no_session:'нет предыдущей сессии',model_changed:'модель изменена'}[d.reason]
+    const reason={threshold:'достигнут порог контекста',below_threshold:'ниже порога',unknown:'контекст неизвестен',disabled:'адаптация отключена',no_session:'нет предыдущей сессии',model_changed:'модель изменена',instructions_changed:'изменены инструкции'}[d.reason]
     item(box,'small',(d.fresh?'Новая сессия':'Продолжение сессии')+' · '+(reason??'')+(Number.isFinite(d.percent)?' · '+d.percent.toFixed(1)+'% из '+d.threshold+'%':''))
   }
   if(c.compactions) item(box,'small','Подтверждённых сжатий в сессии: '+c.compactions.count)
@@ -657,14 +657,22 @@ function editRunSettings(run,index) {
   item(body,'p',settings.repo+' · '+settings.base)
   item(body,'p','Изменения применятся к следующим вызовам, проверкам и попыткам исправления. Уже выполняющиеся операции не прерываются. Подготовка — только для ещё не подготовленных рабочих копий; preflight — при следующем запуске очереди.').className='hint'
   const controls={}
-  for(const key of liveFields) {
-    const source=$(key), label=item(body,'label',[...source.closest('label').childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim())
+  const prompts=item(body,'details')
+  item(prompts,'summary','Инструкции для модели')
+  item(prompts,'p','Только для этой очереди. Сохранённый план останется в силе.').className='hint'
+  const profile=profiles.find(p=>p.name===q.profile)
+  if(profile) button(prompts,'Загрузить инструкции из «'+profile.name+'»',()=>{
+    if(promptFields.some(key=>controls[key].read()!==controls[key].initial)&&!confirm('Заменить изменения в четырёх полях инструкциями профиля?')) return
+    for(const key of promptFields) controls[key].input.value=profile.settings[key]??''
+  })
+  for(const key of [...promptFields,...liveFields]) {
+    const source=$(key), label=item(promptFields.includes(key)?prompts:body,'label',[...source.closest('label').childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim())
     const input=source.cloneNode(false);input.removeAttribute('id');label.append(input)
     const value=key==='contextLimit'&&Object.hasOwn(settings,'explicitContext')?settings.explicitContext:settings[key]
     if(input.type==='checkbox')input.checked=!!value
     else input.value=commandFields.includes(key)?(value??[]).map(cmd=>JSON.stringify(cmd)).join('\n'):value??(key==='contextLimit'?'':defaultSettings[key]??'')
     const read=()=>input.type==='checkbox'?input.checked:input.value
-    controls[key]={read,initial:read()}
+    controls[key]={input,read,initial:read()}
   }
   $('run-settings-save').onclick=async()=>{
     const save=$('run-settings-save');save.disabled=true

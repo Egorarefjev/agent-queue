@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { git, snapshot } from './git.js'
 import { execute } from './process.js'
 import { opencode } from './opencode.js'
@@ -22,7 +23,18 @@ export async function develop(ctx, agent = opencode) {
     run = refresh()
     const previous = task.calls?.findLast(c=>c.session===task.session && c.model)
     const modelChanged = task.session && previous && previous.model!==run.model
-    const sessionDecision = (role==='build'||role==='fix')&&modelChanged?{fresh:true,reason:'model_changed'}:role==='fix'?fixDecision(run,task):undefined
+    let sessionDecision
+    if(role==='build'||role==='fix') {
+      const guidance=[run.instructions??'',run.buildPrompt??'']
+      const key=createHash('sha256').update(JSON.stringify(guidance)).digest('hex')
+      // Older sessions have no fingerprint. Treat explicit clearing as a change too.
+      const changed=task.guidanceKey ? task.guidanceKey!==key :
+        guidance.some(Boolean)||run.instructions===null||run.buildPrompt===null
+      if(modelChanged) sessionDecision={fresh:true,reason:'model_changed'}
+      else if(task.session&&changed) sessionDecision={fresh:true,reason:'instructions_changed'}
+      else if(role==='fix') sessionDecision=fixDecision(run,task)
+      task.guidanceKey=key
+    }
     const nextMenu = (run.checks??[]).map((cmd,i) => [i,...cmd])
     if(JSON.stringify(menu)!==JSON.stringify(nextMenu)) prompt+='\nCurrent check menu: '+JSON.stringify(nextMenu)
     menu=nextMenu

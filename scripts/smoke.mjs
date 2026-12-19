@@ -153,7 +153,7 @@ async function smoke() {
   assert.deepEqual(restored,{workDirectory:data.workDirectory,model:'test/model',checks:data.checks,name:'Night',tasks:2,collapsed:true})
   log('Reload restored the draft')
   const now=Date.now(), id='12345678-1234-1234-1234-123456789abc'
-  const run={id,repo:home,base:'dev',model:'test/model',checks:[['npm','test']],queues:[{name:'Night',branch:'queue/test',tasks:[
+  const run={id,repo:home,base:'dev',model:'test/model',checks:[['npm','test']],queues:[{name:'Night',profile:'Agent',branch:'queue/test',tasks:[
     {id:'001',state:'completed',needs:[],calls:[],results:[]},
     {id:'002',state:'running',needs:['001'],phase:'build',started:now-6000,work:home,
       timeline:[{name:'plan',started:now-6000,finished:now-4000},{name:'build',started:now-4000}],
@@ -186,9 +186,17 @@ async function smoke() {
       if(!settingsDialog.open)throw Error('Run settings dialog did not open')
       const budget=[...settingsDialog.querySelectorAll('label')].find(l=>l.textContent.includes('Максимум попыток')).querySelector('input')
       budget.value='5'
+      const prompts=settingsDialog.querySelector('details')
+      prompts.open=true
+      prompts.querySelector('button').click()
+      const fieldsInDialog=prompts.querySelectorAll('textarea')
+      if(fieldsInDialog[2].value!=='Build guidance') throw Error('Profile prompts not loaded')
+      fieldsInDialog[3].value='Custom review'
       byId('run-settings-save').click()
       await wait(()=>!settingsDialog.open)
       const updated=(await window.queue.call('history')).find(r=>r.id==='12345678-1234-1234-1234-123456789abc')
+      const saved=updated.queues[0].settings
+      if(saved.instructions!=='Shared guidance'||saved.planPrompt!=='Plan guidance'||saved.buildPrompt!=='Build guidance'||saved.reviewPrompt!=='Custom review'||saved.model!=='test/model') throw Error('Run prompts not isolated')
       if(updated.queues[0].settings.maxFixAttempts!==5||updated.queues[0].tasks[0].state!=='completed')throw Error('Settings edit lost progress')
     })()
   `)
