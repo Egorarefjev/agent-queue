@@ -121,6 +121,8 @@ test('OpenCode reports typed errors and never accepts a cut-off approval',async(
     [{type:'error',error:{data:{message:'maximum context length exceeded token=hidden'}}},'CONTEXT_OVERFLOW'],
     [{type:'error',message:'session not found'},'SESSION_MISSING'],
     [{type:'error',message:'socket hang up'},'TRANSIENT'],
+    [{type:'error',error:{data:{message:'server error',responseBody:JSON.stringify({message:'cudaMemGetInfo: out of memory'})}}},'CUDA_OOM'],
+    [{type:'error',message:'out of memory'},undefined],
     [{type:'step_start',sessionID:'review'},undefined],
   ]) {
     const task={work:process.cwd(),calls:[]}

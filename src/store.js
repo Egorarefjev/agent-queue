@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { localPort } from './polystrata.js'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { validateFormat } from './format.js'
@@ -64,7 +65,7 @@ export function prepareSettings(config) {
   const setup = config.setup ?? []
   if (!validCommands(setup)) throw Error('Invalid setup commands')
   return {
-    repo, base, model, checks, ...prompts, ...opencodeOptions, workDirectory, push: push === true, ...timeouts,
+    repo, base, model, checks, polystrataPort:localPort(config.polystrataPort), ...prompts, ...opencodeOptions, workDirectory, push: push === true, ...timeouts,
     contextLimit, fixContextThreshold, maxFixAttempts, preflight, eslintFix:config.eslintFix===true, format:validateFormat(config.format),
     plan: config.plan === true, setup,
     // Preserve whether the limit was explicitly selected or inferred from the model.

@@ -221,3 +221,15 @@ tool use, not every form of unproductive exploration.
 Reviewers must request changes for concrete critical and major defects.
 Standalone CRITICAL: and MAJOR: findings also block contradictory approvals.
 Minor polish can be deferred.
+
+### Local PolyStrata recovery
+
+Set the dedicated local PolyStrata HTTP port in the profile or run settings
+(`polystrataPort`, blank by default). Only enable it for a queue using that
+server. A CUDA allocation failure triggers a check of the Strata service on
+127.0.0.1, unload and load of its current model through the v1 API, then a
+readiness check before one retry of the interrupted call. The idle timeout
+bounds recovery. Restarting clears the engine's active inference state and can
+affect other clients. Busy servers are not forcibly stopped. If authentication
+is enabled, supply POLYSTRATA_API_KEY in the QAgent environment. A stopped
+HTTP server must be started separately. Persistent failures require attention.
