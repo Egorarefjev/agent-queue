@@ -30,6 +30,16 @@
     <p id="settings-scope" class="hint"></p><p id="profile-notice" class="hint" role="status"></p><p class="hint">Изменения сохранённого профиля действуют только для новых запусков.</p>
   </div>
   <div class="settings-group">
+    <details>
+      <summary id="prompt-summary">Инструкции для модели</summary>
+      <p class="hint">Дополняют задачу и правила QAgent. Можно оставить пустыми.</p>
+      <label>Для всех ролей<textarea rows="3" id="instructions" placeholder="Общие правила проекта"></textarea></label>
+      <label>Планировщик<textarea rows="3" id="planPrompt" placeholder="Что изучить перед разработкой"></textarea></label>
+      <label>Разработчик и исправления<textarea rows="3" id="buildPrompt" placeholder="Как вносить изменения"></textarea></label>
+      <label>Ревьюер<textarea rows="3" id="reviewPrompt" placeholder="Что проверить в изменениях"></textarea></label>
+    </details>
+  </div>
+  <div class="settings-group">
     <h3>Проект</h3>
     <label for="repo">Репозиторий</label>
     <div class="input-group"><input id="repo" placeholder="Локальный путь"><button id="pick" aria-label="Выбрать репозиторий">Обзор</button></div>

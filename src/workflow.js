@@ -36,6 +36,12 @@ export async function develop(ctx, agent = opencode) {
         '\nCurrent diagnostic or requested next step:\n' + prompt +
         '\nTo request a check reply only CHECK <index>. ' + JSON.stringify(menu) + '. Otherwise summarize your changes.'
     }
+    // Continuing fixes already have the instructions in the build session.
+    if(role!=='fix'||!task.session) {
+      const specific=role==='plan'?run.planPrompt:role==='review'?run.reviewPrompt:run.buildPrompt
+      const guidance=[run.instructions,specific].filter(Boolean)
+      if(guidance.length) prompt=[...guidance,prompt].join('\n\n')
+    }
     phase(role)
     return agent({...ctx, run, role, prompt, sessionDecision})
   }
