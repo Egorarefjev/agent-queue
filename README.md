@@ -239,3 +239,9 @@ run identifier, e.g. `queue/versii-zadach-abcdef12`. For generic numbered
 queues the first task supplies the label. The first line of the task becomes
 the commit subject. Use a short public title and keep private details out of
 queue names and task headings. Resuming a run preserves its saved branch.
+
+Review corrections start in a dedicated developer session on the existing
+worktree. They retain the original requirements, profile constraints and
+required findings. The full plan stays available to the reviewer. After edits,
+the runner verifies the new tree and requests review again. Check failures
+continue through the normal diagnostic workflow.

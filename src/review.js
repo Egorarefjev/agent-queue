@@ -7,7 +7,7 @@ import { diagnostic } from './journal.js'
 export const reviewInstructions = 'Review correctness, tests, edge cases, reuse and architecture. ' +
   'Critical and major defects both block approval. Report each on a separate line starting CRITICAL: or MAJOR: with the location, concrete impact and required correction. ' +
   'Major includes broken requirements, incorrect results, incompatible contracts, material regressions or missing failure handling with a demonstrated consequence. Minor polish and speculative concerns are optional. ' +
-  'Give concise findings and optional non-blocking observations first. End with exactly one standalone verdict line: ' +
+  'Keep findings concise. For CHANGES_REQUIRED report only required corrections and necessary evidence. Omit inventories of verified code, optional suggestions and recaps of the task. End with exactly one standalone verdict line: ' +
   'APPROVE if there are no blocking issues, or CHANGES_REQUIRED if there are blocking issues. ' +
   'For CHANGES_REQUIRED, describe the concrete required fixes before the verdict. Non-blocking observations must not require changes.'
 
