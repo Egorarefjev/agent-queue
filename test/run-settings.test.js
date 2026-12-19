@@ -35,6 +35,15 @@ test('run settings persist separately from stale progress, validate changes and 
   assert.equal(view.queues[0].tasks[0].commit,'abc')
   updateRunSettings(root,run.id,0,{maxFixAttempts:6})
   assert.equal(runView(root,read(file)).queues[0].settings.model,'new/model')
+  const prompts={instructions:'Global',planPrompt:'Plan',buildPrompt:'Build',reviewPrompt:'Review'}
+  updateRunSettings(root,run.id,0,prompts)
+  const restored=runView(root,read(file))
+  for(const [key,value] of Object.entries(prompts)) {
+    assert.equal(restored.queues[0].settings[key],value)
+    assert.equal(restored.queues[1].settings[key],undefined)
+  }
+  assert.equal(updateRunSettings(root,run.id,0,{instructions:''}).queues[0].settings.instructions,null)
+  assert.throws(()=>updateRunSettings(root,run.id,0,{planPrompt:123}),/Invalid prompt/)
   removeRunSettings(root,run.id)
   assert.equal(runView(root,read(file)).queues[0].settings.model,'old/model')
 })

@@ -90,14 +90,22 @@ test('requested check fix below the threshold reuses the developer session',asyn
       return 'CHECK 0'
     }
     if(role==='fix'){
+      if(roles.length===3) {
+        assert.equal(task.session,null)
+        assert.equal(sessionDecision.reason,'instructions_changed')
+        assert.match(prompt,/Updated developer instructions/)
+        assert.match(prompt,/Original task/)
+        return 'Done'
+      }
       assert.equal(task.session,'original')
       assert.equal(sessionDecision.fresh,false)
       assert.equal(prompt,'Check passed\nContinue the same task.')
-      return 'Done'
+      run.buildPrompt='Updated developer instructions'
+      return 'CHECK 0'
     }
     return 'APPROVE'
   })
-  assert.deepEqual(roles,['build','fix','review'])
+  assert.deepEqual(roles,['build','fix','fix','review'])
 })
 
 test('failed assertions survive noisy checks and reach the next fix',async t=>{
