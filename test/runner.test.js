@@ -316,3 +316,201 @@ test('retry of the legacy diff limit reviews the existing work without rebuildin
   assert.deepEqual(roles,['review'])
   assert.equal(read(file).queues[0].tasks[0].state,'completed')
 })
+
+test('pause during multipart review resumes only outstanding reviews on an unchanged tree',async t=>{
+  const {start,file}=fixture(t)
+  const run=read(file)
+  run.contextLimit=4096
+  run.queues[0].tasks.length=1
+  save(file,run)
+  const controller=new AbortController()
+  let calls=0
+  await assert.rejects(start({signal:controller.signal,agent:async ctx=>{
+    if(ctx.role==='build') {
+      fs.writeFileSync(join(ctx.task.work,'file'),'x'.repeat(13000))
+      return 'entry point '+ 'S'.repeat(2000)
+    }
+    if(++calls===1) return 'Preserve API contract\nAPPROVE'
+    controller.abort(Error('pause'))
+    throw controller.signal.reason
+  }}),/pause/)
+  const paused=read(file).queues[0].tasks[0]
+  assert.equal(paused.state,'running')
+  assert.match(paused.summary,/entry point/)
+  assert.equal(paused.reviews.length,1)
+  await start({agent:async ctx=>{
+    assert.equal(ctx.role,'review')
+    assert.match(ctx.prompt,/Preserve API contract/)
+    assert.doesNotMatch(ctx.prompt,/part 1 of/)
+    return 'APPROVE'
+  }})
+  const done=read(file).queues[0].tasks[0]
+  assert.equal(done.state,'completed')
+  assert.equal(done.reviews.at(-1).final,true)
+  assert.equal(done.results.filter(r=>r.kind==='verify:0').length,1)
+})
+
+test('retry setup retains the successful command prefix',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  data.setup=[[process.execPath,'-e','process.exit(0)'],[process.execPath,'-e','process.exit(1)']]
+  save(file,data)
+  await start({agent})
+  const saved=read(file)
+  saved.setup[1]=[process.execPath,'-e','process.exit(0)']
+  save(file,saved)
+  await start({agent,retry:{queue:0,id:'a'}})
+  const task=read(file).queues[0].tasks[0]
+  assert.equal(task.state,'completed')
+  assert.deepEqual(task.results.map(r=>r.kind),['setup:0','setup:1','setup:1','verify:0'])
+})
+
+test('preflight failure does not block unrelated queues or repeat completed work',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  const first=data.queues[0]
+  first.tasks.length=1
+  const second=structuredClone(first)
+  second.branch+='-second'
+  second.name='second'
+  const {queues,...settings}=data
+  first.settings={...settings,preflight:[[process.execPath,'-e','process.exit(1)']]}
+  second.settings=settings
+  queues.push(second)
+  save(file,data)
+  await assert.rejects(start({agent}),/Preflight/)
+  const stored=read(file)
+  assert.equal(stored.queues[0].tasks[0].state,'pending')
+  assert.equal(stored.queues[1].tasks[0].state,'completed')
+  stored.queues[0].settings.preflight=[]
+  stored.queues[1].settings.preflight=first.settings.preflight
+  save(file,stored)
+  await start({agent})
+  assert.ok(read(file).queues.every(q=>q.tasks[0].state==='completed'))
+})
+
+test('missing developer session restarts a fix once with the plan, changed files and diagnostics',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.plan=true
+  data.queues[0].tasks.length=1
+  data.checks=[[process.execPath,'-e','if(require("fs").readFileSync("a","utf8")!=="good"){console.error("wrong value");process.exit(1)}']]
+  save(file,data)
+  let attempts=0
+  await start({agent:async ctx=>{
+    const {task,role,prompt}=ctx
+    if(role==='plan') return 'Preserve the API'
+    if(role==='build') {
+      task.session='gone'
+      fs.writeFileSync(join(task.work,'a'),'bad')
+      return 'Partial implementation'
+    }
+    if(role==='fix') {
+      if(!attempts++) throw Object.assign(Error('Missing session'),{code:'SESSION_MISSING'})
+      assert.equal(task.session,null)
+      for(const value of ['Preserve the API','wrong value','Partial implementation','Changed files:']) assert.ok(prompt.includes(value))
+      fs.writeFileSync(join(task.work,'a'),'good')
+      return 'Corrected'
+    }
+    return 'APPROVE'
+  }})
+  const task=read(file).queues[0].tasks[0]
+  assert.equal(task.state,'completed')
+  assert.equal(task.fixAttempts,1)
+  assert.equal(attempts,2)
+})
+
+test('paused checks resume at the first unfinished command and changed code invalidates approval',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  data.checks.push(data.checks[0])
+  save(file,data)
+  const controller=new AbortController()
+  await assert.rejects(start({agent,signal:controller.signal,notify(run){
+    if(run.queues[0].tasks[0].phase==='verify:1')controller.abort(Error('pause'))
+  }}),/pause/)
+  const second=new AbortController()
+  await assert.rejects(start({agent,signal:second.signal,notify(run){
+    if(run.queues[0].tasks[0].reviews?.length)second.abort(Error('pause'))
+  }}),/pause/)
+  const paused=read(file).queues[0].tasks[0]
+  assert.deepEqual(paused.results.map(r=>r.kind),['verify:0','verify:1'])
+  fs.writeFileSync(join(paused.work,'a'),'updated')
+  await start({agent:async ctx=>{
+    assert.equal(ctx.role,'review')
+    assert.match(ctx.prompt,/updated/)
+    return 'APPROVE'
+  }})
+  const done=read(file).queues[0].tasks[0]
+  assert.equal(done.state,'completed')
+  assert.equal(done.reviews.length,2)
+  assert.equal(done.results.length,4)
+})
+
+test('mixed profile and default queues isolate optional prompts and OpenCode config',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.instructions='DEFAULT ONLY'
+  data.opencodeConfig=join(data.repo,'defaults.json')
+  const first=data.queues[0]
+  first.tasks.length=1
+  const other=structuredClone(first)
+  other.name='profile'
+  other.branch+='-profile'
+  other.settings={repo:data.repo,base:data.base,checks:data.checks,setup:[],model:'other',workDirectory:data.workDirectory}
+  data.queues.push(other)
+  save(file,data)
+  await start({agent:async ctx=>{
+    assert.equal(ctx.prompt.includes('DEFAULT ONLY'),ctx.run.model==='fake')
+    if(ctx.run.model==='other') assert.equal(ctx.run.opencodeConfig,undefined)
+    return agent(ctx)
+  }})
+  assert.ok(read(file).queues.every(q=>q.tasks[0].state==='completed'))
+})
+
+test('distinct requested checks can exceed six and whitespace goes to fix',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  data.checks=Array.from({length:7},(_,i)=>[process.execPath,'-e','process.exit(0)',String(i)])
+  save(file,data)
+  let index=0
+  await start({agent:async ctx=>{
+    if(ctx.role==='review') return 'APPROVE'
+    if(index<7) return 'CHECK '+index++
+    if(index++===7) {
+      fs.writeFileSync(join(ctx.task.work,'a'),'bad  \n')
+      return 'done'
+    }
+    assert.match(ctx.prompt,/trailing whitespace/)
+    return agent(ctx)
+  }})
+  const task=read(file).queues[0].tasks[0]
+  assert.equal(task.state,'completed')
+  assert.equal(task.results.length,14)
+  assert.equal(task.fixAttempts,1)
+})
+
+test('one transient recovery preserves partial edits and a persistent failure stops',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  save(file,data)
+  let attempts=0
+  await start({agent:async ctx=>{
+    attempts++
+    const file=join(ctx.task.work,'a')
+    if(attempts===1) fs.writeFileSync(file,'partial')
+    else {
+      assert.match(ctx.prompt,/Continue interrupted work/)
+      assert.equal(fs.readFileSync(file,'utf8'),'partial')
+    }
+    throw Object.assign(Error('socket hang up'),{code:'TRANSIENT'})
+  }})
+  assert.equal(attempts,2)
+  const task=read(file).queues[0].tasks[0]
+  assert.equal(task.state,'needs_attention')
+  assert.equal(task.error,'socket hang up')
+})

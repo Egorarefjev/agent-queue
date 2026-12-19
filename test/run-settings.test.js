@@ -17,7 +17,7 @@ test('run settings persist separately from stale progress, validate changes and 
   assert.throws(()=>updateRunSettings(root,run.id,0,{repo:join(root,'other')}),/Immutable/)
   assert.throws(()=>updateRunSettings(root,run.id,0,{base:'main'}),/Immutable/)
   assert.throws(()=>updateRunSettings(root,run.id,0,{checks:[]}),/check/)
-  assert.throws(()=>updateRunSettings(root,run.id,0,{maxFixAttempts:11}),/budget/)
+  assert.throws(()=>updateRunSettings(root,run.id,0,{maxFixAttempts:1.5}),/budget/)
   assert.throws(()=>updateRunSettings(root,run.id,0,{idleTimeout:-1}),/timeout/)
   updateRunSettings(root,run.id,0,{model:'new/model',maxFixAttempts:5,contextLimit:'',commandTimeout:1000})
   stale.queues[0].tasks[0].state='completed'

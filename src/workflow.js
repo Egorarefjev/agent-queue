@@ -4,9 +4,9 @@ import { execute } from './process.js'
 import { opencode } from './opencode.js'
 import { formatChanges } from './format.js'
 import { checkDiagnostics, diagnostic } from './journal.js'
-import { fixDecision } from './context.js'
+import { fixDecision, estimateTokens, inputBudget } from './context.js'
 import { startPhase } from './telemetry.js'
-import { parseReview, reviewInstructions, reviewParts } from './review.js'
+import { reviewChanges } from './review.js'
 
 export async function develop(ctx, agent = opencode) {
   const {task, queue, signal, save, verifyExisting=false, refresh=()=>ctx.run} = ctx
@@ -19,8 +19,9 @@ export async function develop(ctx, agent = opencode) {
     startPhase(task,name)
     save()
   }
-  async function ask(role, prompt) {
-    run = refresh()
+  async function ask(role, prompt, settings=refresh(), recovered=false) {
+    const request=prompt
+    run = settings
     const previous = task.calls?.findLast(c=>c.session===task.session && c.model)
     const modelChanged = task.session && previous && previous.model!==run.model
     let sessionDecision
@@ -36,12 +37,12 @@ export async function develop(ctx, agent = opencode) {
       task.guidanceKey=key
     }
     const nextMenu = (run.checks??[]).map((cmd,i) => [i,...cmd])
-    if(JSON.stringify(menu)!==JSON.stringify(nextMenu)) prompt+='\nCurrent check menu: '+JSON.stringify(nextMenu)
+    if(role!=='review'&&JSON.stringify(menu)!==JSON.stringify(nextMenu)) prompt+='\nCurrent check menu: '+JSON.stringify(nextMenu)
     menu=nextMenu
     if (sessionDecision?.fresh) {
       // Keep the worktree and checks; only the conversation is replaced.
       task.session = null
-      const changed = git(task.work,'status','--short','--untracked-files=all').slice(0,6000)
+      const changed = git(task.work,'status','--short','--untracked-files=all')
       prompt = brief + plan + formatNotice + '\nContinue the existing implementation in this working copy. Do not start over. ' +
         'Inspect the changed files before editing. Do not weaken tests.\nChanged files:\n' + changed +
         '\nPrevious implementation summary:\n' + (task.summary || 'Not yet available') +
@@ -49,31 +50,87 @@ export async function develop(ctx, agent = opencode) {
         '\nTo request a check reply only CHECK <index>. ' + JSON.stringify(menu) + '. Otherwise summarize your changes.'
     }
     // Continuing fixes already have the instructions in the build session.
-    if(role!=='fix'||!task.session) {
-      const specific=role==='plan'?run.planPrompt:role==='review'?run.reviewPrompt:run.buildPrompt
+    if(role!=='review'&&(role!=='fix'||!task.session)) {
+      const specific=role==='plan'?run.planPrompt:run.buildPrompt
       const guidance=[run.instructions,specific].filter(Boolean)
       if(guidance.length) prompt=[...guidance,prompt].join('\n\n')
     }
     phase(role)
-    return agent({...ctx, run, role, prompt, sessionDecision})
+    const resuming=!!task.session && (role==='build'||role==='fix')
+    try {
+      return await agent({...ctx, run, role, prompt, sessionDecision})
+    } catch(error) {
+      signal.throwIfAborted()
+      const lostSession=resuming&&['CONTEXT_OVERFLOW','SESSION_MISSING'].includes(error.code)
+      if(!recovered && (lostSession || error.code==='TRANSIENT')) {
+        // A transport error may arrive after an edit. Start a fresh conversation
+        // over the same files and inspect partial work before continuing.
+        const writing=role==='build'||role==='fix'
+        if(writing) task.session=null
+        const continuation=role==='build'?'Continue interrupted work. Inspect existing files before editing.\n':''
+        return ask(role,continuation+request,settings,true)
+      }
+      throw error
+    }
   }
   async function check(argv, kind, cwd=task.work) {
     phase(kind)
     const started = Date.now()
-    const diagnostics=checkDiagnostics()
     const options=refresh()
+    const diagnostics=checkDiagnostics(options.contextLimit)
     let code, output, failure
     try { ({code, output} = await execute(cwd, argv, {signal,idle:options.idleTimeout,timeout:options.commandTimeout,outputLine:line=>diagnostics.add(line)})) }
-    catch(error) {signal.throwIfAborted();code=-1;failure=diagnostic(error.message,64000);output=failure}
+    catch(error) {signal.throwIfAborted();code=-1;failure=diagnostic(error.message,Infinity);output=failure}
     const finished = Date.now()
     const safe = code===0?null:diagnostics.finish(output)
-    task.results.push({kind, code, started, finished, ms:finished-started, command:diagnostic(argv.slice(0,3).join(' '),300), ...(code===0?{}:{diagnostic:safe,detail:[failure,diagnostics.full(output)].filter(Boolean).join('\n')})})
+    const detail=code===0?null:[failure,diagnostics.full(failure?'':output)].filter(Boolean).join('\n')
+    task.results.push({kind, code, started, finished, ms:finished-started, command:diagnostic(argv.slice(0,3).join(' '),300), ...(code===0?{}:{diagnostic:safe,detail})})
     save()
-    return code === 0 ? null : 'Command: '+diagnostic(argv.slice(0,3).join(' '),300)+'\nExit ' + code + '\n' + safe
+    if(code===0) return null
+    const context=[brief,task.plan,task.summary,options.instructions,options.buildPrompt].join('\n')
+    const message=!diagnostics.truncated && estimateTokens(context+detail)<=inputBudget(options) ? detail : safe
+    return 'Command: '+diagnostic(argv[0],Infinity)+' ('+kind+')\nExit '+code+'\n'+message
   }
   const format = (settings) => formatChanges({work:task.work,base:task.base,commands:settings.format,eslintFix:settings.eslintFix,runCheck:check})
+  async function verify(verification) {
+    const checksKey=createHash('sha256').update(JSON.stringify([task.base,verification.setup,verification.format,verification.eslintFix,verification.checks])).digest('hex')
+    const reuse=task.verified?.key===checksKey &&
+      task.verified.tree===snapshot(task.work,task.base,{checkWhitespace:false})
+    let issue = reuse ? null : await format(verification)
+    if(!issue) phase('verify')
+    const tree = snapshot(task.work, task.base,{checkWhitespace:false})
+    if(reuse && tree!==task.verified.tree) return {restart:true}
+    if(!issue) {
+      try {git(task.work,'diff','--check',task.base,tree)}
+      catch(error) {
+        if(error.status!==2||!error.stdout) throw error
+        issue=diagnostic(error.stdout,Infinity)
+      }
+    }
+    if(!issue && tree === git(task.work,'rev-parse',task.base + '^{tree}')) issue = 'No changes'
+    if(!reuse) task.verified={key:checksKey,tree,passed:0}
+    for (const [i,cmd] of verification.checks.entries()) {
+      if(issue) break
+      if(i<task.verified.passed) continue
+      issue=await check(cmd,'verify:'+i)
+      if(!issue) {
+        task.verified.passed=i+1
+        save()
+      }
+    }
+    if (!issue && tree !== snapshot(task.work,task.base)) issue = 'Checks changed files'
+    return {tree,issue}
+  }
   if (!task.setup) {
-    for (const [i,cmd] of run.setup.entries()) if (await check(cmd,'setup:'+i)) throw Error('Setup failed')
+    const done=task.setupCommands??=[]
+    for (const [i,cmd] of run.setup.entries()) {
+      const key=createHash('sha256').update(JSON.stringify(cmd)).digest('hex')
+      if(done[i]===key) continue
+      done.length=i
+      if(await check(cmd,'setup:'+i)) throw Error('Setup failed')
+      done.push(key)
+      save()
+    }
     task.setup = true
     save()
   }
@@ -82,84 +139,71 @@ export async function develop(ctx, agent = opencode) {
   if (run.plan && !task.plan) {
     task.plan = await ask('plan', brief +
       '\nPlan only. Write the entire implementation plan in English, regardless of task language. Preserve exact identifiers and localized product strings. Return an actionable implementation plan with relevant file paths, existing components to reuse, ' +
-      'contract constraints, edge cases and targeted checks. Keep it focused; for complex tasks aim for 8000–12000 characters ' +
-      'if needed. Short plans are fine for simple tasks. Avoid repeating the task text or dumping source code.')
+      'contract constraints, edge cases and targeted checks. Keep it focused. Short plans are fine for simple tasks. Avoid repeating the task text or dumping source code.')
     save()
   }
   menu = run.checks.map((cmd,i) => [i,...cmd])
   const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan : ''
   const formatNotice = (run.format?.length || run.eslintFix) ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
-  let prompt = brief + plan + formatNotice +
+  const resume=task.buildStarted?'\nContinue interrupted work. Inspect existing changes first and preserve completed work.':''
+  let prompt = brief + plan + formatNotice + resume +
     '\nImplement in place. To request a check reply only CHECK <index>. ' +
     JSON.stringify(menu) + '. Otherwise summarize your changes.'
   const seen = new Set()
-  let requests = 0
-  let verifyOnly=verifyExisting
-  const verificationKey=settings=>JSON.stringify([settings.checks,settings.format,settings.eslintFix])
-  let buildNeeded=!verifyExisting
+  const requests = new Set()
+  const requestCounts = new Map()
+  let verifyOnly=verifyExisting||task.implementationReady
+  const verificationKey=settings=>JSON.stringify([settings.checks,settings.format,settings.eslintFix,settings.model,settings.contextLimit,settings.instructions,settings.reviewPrompt])
+  let buildNeeded=!verifyOnly
   while (true) {
     run=refresh()
     if(!verifyOnly) {
+      delete task.verified
       const role=buildNeeded?'build':'fix'
-      if(role==='fix') {
-        if((task.fixAttempts??0)>=(run.maxFixAttempts??3)) throw Error('Fix budget exhausted')
-        task.fixAttempts=(task.fixAttempts??0)+1
-        save()
-      }
+      if(role==='fix'&&(task.fixAttempts??0)>=(run.maxFixAttempts??3)) throw Error('Fix budget exhausted')
       buildNeeded=false
+      task.buildStarted=true
       let answer = await ask(role, prompt)
       while (/^CHECK \d+$/.test(answer)) {
         const index = Number(answer.slice(6))
-        if (++requests > 6 || !run.checks[index]) throw Error('Invalid or repeated check request')
-        const diagnostic = await format(refresh()) || await check(run.checks[index], 'requested:' + index)
-        answer = await ask('fix', (diagnostic || 'Check passed') + '\nContinue the same task.')
+        if (!run.checks[index]) throw Error('Invalid check request')
+        const request=JSON.stringify([run.checks[index],run.instructions,run.buildPrompt,snapshot(task.work,task.base,{checkWhitespace:false})])
+        if(requests.has(request)) throw Error('Repeated check request without progress')
+        requests.add(request)
+        const command=JSON.stringify(run.checks[index])
+        const count=requestCounts.get(command)??0
+        if(count>(run.maxFixAttempts??3)) throw Error('Requested check fix budget exhausted')
+        requestCounts.set(command,count+1)
+        const failure = await format(refresh()) || await check(run.checks[index], 'requested:' + index)
+        answer = await ask('fix', (failure || 'Check passed') + '\nContinue the same task.')
       }
-      task.summary = answer.slice(-1200)
+      if(role==='fix') task.fixAttempts=(task.fixAttempts??0)+1
+      task.summary = diagnostic(answer,Infinity)
+      task.implementationReady=true
+      save()
     }
     verifyOnly=false
     const verification=refresh()
-    let issue = await format(verification)
-    if(!issue) phase('verify')
-    const tree = snapshot(task.work, task.base,{checkWhitespace:!issue})
-    if(!issue && tree === git(task.work,'rev-parse',task.base + '^{tree}')) issue = 'No changes'
-    for (const [i,cmd] of verification.checks.entries()) {
-      if (issue) break
-      issue = await check(cmd, 'verify:' + i)
-    }
-    if (!issue && tree !== snapshot(task.work,task.base)) issue = 'Checks changed files'
+    const result=await verify(verification)
+    if(result.restart) {verifyOnly=true;continue}
+    const {tree}=result
+    let {issue}=result
     if (!issue) {
-      const diff = git(task.work,'diff','--cached','--no-ext-diff',task.base)
-      const parts=reviewParts(diff,verification.contextLimit)
-      const changes=[]
-      for(const [index,part] of parts.entries()) {
-        const scope=parts.length>1 ? '\nReview part '+(index+1)+' of '+parts.length+
-          ' of the same changeset. Inspect related files for context and cross-file issues. Review every change in this part.'+
-          (part.continuation?'\nContinuation of '+part.continuation:'') : ''
-        const reviewPrompt=brief+'\n'+reviewInstructions+scope+'\nDiff:\n'+part.text
-        let review
-        for(let clarification=0;clarification<2;clarification++) {
-          const answer=await ask('review',reviewPrompt+(clarification?'\nThe previous response was ambiguous. Return a clear review with exactly one final verdict line.':''))
-          review=parseReview(answer)
-          ;(task.reviews??=[]).push({at:Date.now(),tree,verdict:review.verdict,notes:diagnostic(review.notes,16000),...(parts.length>1?{part:index+1,parts:parts.length}:{})})
-          if(task.reviews.length>20) task.reviews.shift()
-          save()
-          if(review.verdict!=='INVALID') break
-        }
-        if(review.verdict==='INVALID') {
-          task.lastIssue={at:Date.now(),phase:'review',message:'Reviewer did not provide an unambiguous verdict.'}
-          save()
-          throw Error('Ambiguous review verdict')
-        }
-        if(review.verdict==='CHANGES_REQUIRED') changes.push(diagnostic(review.notes,16000))
+      const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
+      const reviewer=refresh()
+      if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
+      issue=await reviewChanges({run:reviewer,task,tree,diff,brief:brief+plan,save,
+        current:()=>verificationKey(reviewer)===verificationKey(refresh()),
+        ask:(role,prompt)=>ask(role,prompt,reviewer)})
+      if(issue===null) {verifyOnly=true;continue}
+      if(!issue && verificationKey(verification)===verificationKey(refresh())) {
+        delete task.lastIssue
+        return tree
       }
-      if(!changes.length) {
-        if(verificationKey(verification)!==verificationKey(refresh())) {verifyOnly=true;continue}
-        delete task.lastIssue;return tree
-      }
-      issue = changes.join('\n\n')
     }
     if(verificationKey(verification)!==verificationKey(refresh())) {verifyOnly=true;continue}
-    task.lastIssue={at:Date.now(),phase:task.phase,message:diagnostic(issue,17000)}
+    delete task.verified
+    task.lastIssue={at:Date.now(),phase:task.phase,message:diagnostic(issue,Infinity)}
     save()
     const attemptKey=tree+verificationKey(verification)
     if (seen.has(attemptKey)) throw Error('No progress or repeated changes')

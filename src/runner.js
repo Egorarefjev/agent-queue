@@ -48,40 +48,50 @@ export async function executeRun(root, id, {signal = new AbortController().signa
     const save = () => { run.updatedAt = Date.now(); write(file,run); notify?.(runView(root,run)) }
     report = () => updateReport(root,run,save)
     if(format!==undefined) for (const i of run.queues.keys()) updateRunSettings(root,id,i,{format})
+    const preflightFailures=[]
     for (const [i,queue] of run.queues.entries()) {
       signal.throwIfAborted()
       const previous = run.queues[i-1]
       if (run.chain && previous && schedule(previous.tasks).status !== 'completed') break
-      const settings = () => ({...run,...effectiveSettings(root,run,queue),queues:run.queues})
+      const settings = () => ({...effectiveSettings(root,run,queue),queues:run.queues})
       const options = settings()
+      if(schedule(queue.tasks).status==='completed') {
+        if((options.push && queue.pushed!==queue.tip) || (run.chain && run.queues[i+1] && !run.queues[i+1].initial)) {
+          initialize(options,queue,options.base,save)
+          await sync(options,queue,save)
+        }
+        continue
+      }
       delete queue.preflightError
       for(const [j,cmd] of (options.preflight??[]).entries()) {
         signal.throwIfAborted()
-        let result
-        const capture=checkDiagnostics()
-        try {result=await execute(options.repo,cmd,{signal,idle:options.idleTimeout,timeout:options.commandTimeout||60000,outputLine:line=>capture.add(line)})}
-        catch(error) {signal.throwIfAborted();queue.preflightError='Preflight '+(j+1)+' failed: '+[diagnostic(error.message,64000),capture.full()].filter(Boolean).join('\n');throw Error(queue.preflightError)}
-        if(result.code!==0) {queue.preflightError='Preflight '+(j+1)+' failed: '+capture.full(result.output);throw Error(queue.preflightError)}
+        const capture=checkDiagnostics(options.contextLimit)
+        try {
+          const result=await execute(options.repo,cmd,{signal,idle:options.idleTimeout,timeout:options.commandTimeout,outputLine:line=>capture.add(line)})
+          if(result.code===0) continue
+          queue.preflightError='Preflight '+(j+1)+' failed: '+capture.full(result.output)
+        } catch(error) {
+          signal.throwIfAborted()
+          queue.preflightError='Preflight '+(j+1)+' failed: '+[diagnostic(error.message,Infinity),capture.full()].filter(Boolean).join('\n')
+        }
+        preflightFailures.push(queue.name+': '+queue.preflightError)
+        save()
+        break
       }
+      if(queue.preflightError) continue
       const predecessor = previous && queueSettings(run,previous)
       const sameRepo = run.chain && predecessor && predecessor.base===options.base &&
         repoIdentity(predecessor.repo)===repoIdentity(options.repo)
       initialize(options, queue, sameRepo ? previous.branch : options.base, save)
-      const verifyExisting=new Set()
       for (const task of queue.tasks) {
         if (task.intent) {publish(settings(),queue,task,null,save);report()}
-        // Retry existing verified changes before requesting further edits.
-        // Older versions rejected oversized diffs before entering review.
-        if(retry?.queue===i&&retry.id===task.id&&task.state==='needs_attention'&&
-          (task.phase==='review'||task.error==='Split task for full review')) verifyExisting.add(task)
-        if(retry?.queue===i&&retry.id===task.id&&task.state==='needs_attention'&&
-          task.phase?.startsWith('format')&&['Formatting failed; inspect the format step','No progress or repeated changes','Fix budget exhausted'].includes(task.error)) verifyExisting.add(task)
-        if(retry?.queue===i&&retry.id===task.id&&task.error==='Fix budget exhausted') {
-          verifyExisting.add(task)
-          // Older releases didn't count attempts; infer the exhausted original budget.
-          task.fixAttempts??=queueSettings(run,queue).maxFixAttempts??3
+        // Migrate saved runs without an explicit post-implementation checkpoint.
+        if(task.state!=='completed' && task.work &&
+          (/^(review|verify)(:|$)/.test(task.phase) || (!task.buildStarted && task.phase?.startsWith('format')) ||
+            ['Formatting failed; inspect the format step','Split task for full review','Fix budget exhausted'].includes(task.error))) {
+          task.implementationReady=true
         }
-        if(task.state==='running'&&task.fixAttempts) verifyExisting.add(task)
+        if(task.error==='Fix budget exhausted') task.fixAttempts??=queueSettings(run,queue).maxFixAttempts??3
         if (task.state === 'running' || (retry?.queue === i && retry.id === task.id && task.state !== 'completed')) {
           recoverPhase(task)
           task.state = 'pending'
@@ -107,7 +117,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
         let tree
         try {
           workspace(root,settings(),queue,task,save)
-          tree = await develop({run:settings(),refresh:settings,task,queue,signal,save,verifyExisting:verifyExisting.has(task)}, agent)
+          tree = await develop({run:settings(),refresh:settings,task,queue,signal,save}, agent)
           signal.throwIfAborted()
         } catch (error) {
           task.finished = Date.now()
@@ -115,7 +125,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
           if (signal.aborted && signal.reason !== 'skip') { throw signal.reason }
           task.state = signal.aborted ? 'deferred' : 'needs_attention'
           task.error = signal.aborted ? 'Deferred' : (error instanceof SyntaxError ? 'Invalid event data' : diagnostic(String(error.message).split('\n')[0],200))
-          if (!signal.aborted) task.errorDetail=diagnostic(error instanceof SyntaxError?'Invalid event data':error.message,64000)
+          if (!signal.aborted) task.errorDetail=diagnostic(error instanceof SyntaxError?'Invalid event data':error.message,Infinity)
           report()
           if (signal.aborted) return {skipped:true}
           continue
@@ -129,6 +139,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
       }
       await sync(settings(),queue,save)
     }
+    if(preflightFailures.length) throw Error(preflightFailures.join('\n'))
     report()
     return {run:runView(root,run)}
   } catch(error) {

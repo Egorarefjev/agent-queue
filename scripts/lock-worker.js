@@ -5,6 +5,7 @@ process.once('message', async () => {
   try {
     await executeRun(root, id, {
       agent() {
+        process.channel.ref() // Keep the simulated stalled agent alive independently of the lock.
         process.send('entered')
         return new Promise(() => {})
       },

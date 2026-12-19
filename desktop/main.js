@@ -53,7 +53,7 @@ export const ready = app.whenReady().then(async () => {
   })
   ipcMain.handle('queue',async (event, action, data) => {
     if (event.senderFrame !== window.webContents.mainFrame) throw Error('Unexpected frame')
-    if (action === 'copy-error') { clipboard.writeText(diagnostic(data,256000)); return true }
+    if (action === 'copy-error') { clipboard.writeText(diagnostic(data,Infinity)); return true }
     if (action === 'pick') return (await dialog.showOpenDialog(window,{properties:['openDirectory']})).filePaths[0]
     if (action === 'default-report-directory') return defaultReportDirectory
     if (['copy-pr-description','copy-report','open-reports','push-queue'].includes(action)) {

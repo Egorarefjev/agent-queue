@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { diagnostic, recordJournal, toolJournal } from '../src/journal.js'
+import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from '../src/journal.js'
 
 test('journal records safe tool metadata, errors and bounded tail only',()=>{
   const call={}
@@ -61,4 +61,14 @@ test('skill journal records only the identifier and observed completion',()=>{
   assert.deepEqual(call.journal.map(e=>e.loaded),[true,true,undefined])
   assert.equal(call.journal[2].failed,true)
   assert.doesNotMatch(JSON.stringify(call),/private body/)
+})
+
+test('large context retains mid-stream diagnostics beyond the old capture limit',()=>{
+  const capture=checkDiagnostics(262144)
+  capture.add('a'.repeat(70000))
+  capture.add('contract mismatch password=private')
+  capture.add('z'.repeat(70000))
+  assert.equal(capture.truncated,false)
+  assert.match(capture.full(),/contract mismatch/)
+  assert.doesNotMatch(capture.full(),/private/)
 })

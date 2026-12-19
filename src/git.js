@@ -1,3 +1,4 @@
+import { constants } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -6,10 +7,11 @@ import { diagnostic } from './journal.js'
 import { environment, execute } from './process.js'
 
 export function git(cwd, ...args) {
-  return execFileSync('git', args, {
+  const output=execFileSync('git', args, {
     cwd, env: {...environment(), GIT_TERMINAL_PROMPT:'0'}, encoding:'utf8',
-    stdio:['ignore','pipe','pipe'], maxBuffer: 32 * 1024 * 1024,
-  }).trimEnd()
+    stdio:['ignore','pipe','pipe'], maxBuffer: constants.MAX_STRING_LENGTH,
+  })
+  return args[0]==='diff' ? output : output.trimEnd()
 }
 
 export function initialize(run, queue, base, save) {
@@ -46,8 +48,8 @@ export function workspace(root, run, queue, task, save) {
   git(run.repo, 'worktree', 'add', '--detach', work, queue.tip)
   if (task.work) {
     const tree = snapshot(task.work, task.base,{checkWhitespace:false})
-    const patch = execFileSync('git', ['diff','--binary', task.base, tree], {
-      cwd:task.work, env:environment(), maxBuffer:32 * 1024 * 1024,
+    const patch = execFileSync('git', ['diff','--no-ext-diff','--no-textconv','--binary', task.base, tree], {
+      cwd:task.work, env:environment(), maxBuffer:constants.MAX_STRING_LENGTH,
     })
     if (patch.length) {
       try {
@@ -61,7 +63,7 @@ export function workspace(root, run, queue, task, save) {
     task.previous ??= []
     task.previous.push(task.work)
   }
-  Object.assign(task, {work, base:queue.tip, session:null, setup:false, plan:null})
+  Object.assign(task, {work, base:queue.tip, session:null, setup:false, setupCommands:[], plan:task.plan??null})
   save()
 }
 
@@ -99,13 +101,13 @@ export async function sync(run, queue, save, {manual=false}={}) {
   const target = 'refs/heads/' + queue.branch
   try {
     const result = await execute(run.repo, ['git','push','origin',queue.tip + ':' + target], {
-      env:{GIT_TERMINAL_PROMPT:'0'}, idle:60000,
+      env:{GIT_TERMINAL_PROMPT:'0'}, idle:run.idleTimeout, timeout:run.commandTimeout,
     })
     if (result.code !== 0) throw Error(result.output||'Git push failed')
     queue.pushed = queue.tip
     delete queue.pushError
   } catch(error) {
-    queue.pushError = diagnostic('Push failed: '+error.message,64000)
+    queue.pushError = diagnostic('Push failed: '+error.message,Infinity)
   }
   save()
 }

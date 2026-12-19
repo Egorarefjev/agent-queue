@@ -14,7 +14,10 @@ export function diagnostic(text,limit=2000) {
 
 // Successful test listings can be thousands of lines. Preserve error excerpts
 // independently of the output tail, including assertion details and stacks.
-export function checkDiagnostics() {
+export function checkDiagnostics(contextLimit) {
+  // Bound memory for untrusted command streams. Allow a full estimated window
+  // of code when known, retaining the legacy diagnostic capacity as a floor.
+  const half=Math.max(32000,Math.ceil((contextLimit||0)*3/2))
   const limit=6000
   let first='',last='',tail='',remaining=0,overflow=false,dropped=false
   let head='',end='',truncated=false,privateKey=false
@@ -25,12 +28,12 @@ export function checkDiagnostics() {
       if(/-----BEGIN [^-]*PRIVATE KEY-----/.test(raw)) privateKey=true
       const safeRaw=privateKey?'[redacted private key]':raw
       if(/-----END [^-]*PRIVATE KEY-----/.test(raw)) privateKey=false
-      const sanitized=diagnostic(safeRaw,64000)+'\n'
-      const room=32000-head.length
+      const sanitized=diagnostic(safeRaw,Infinity)+'\n'
+      const room=half-head.length
       head+=sanitized.slice(0,room)
       const rest=end+sanitized.slice(room)
-      truncated ||= rest.length>32000 || String(raw).length>64000
-      end=rest.slice(-32000)
+      truncated ||= rest.length>half
+      end=rest.slice(-half)
       const line=diagnostic(safeRaw,2000)
       if(passed.test(line)) {remaining=0;return}
       tail=(tail+line+'\n').slice(-4000)
@@ -42,8 +45,9 @@ export function checkDiagnostics() {
       if(!overflow&&first.length+entry.length<=limit) first+=entry
       else {overflow=true;dropped ||= last.length+entry.length>limit;last=(last+entry).slice(-limit)}
     },
+    get truncated(){return truncated},
     full(output) {
-      return (head+(truncated?'\n[… output omitted if over capture limit …]\n':'')+end).trimEnd() || diagnostic(output,64000)
+      return (head+(truncated?'\n[… output omitted if over capture limit …]\n':'')+end).trimEnd() || diagnostic(output,half*2)
     },
     finish(output) {
       const ending=tail.trimEnd()||diagnostic(output,4000)

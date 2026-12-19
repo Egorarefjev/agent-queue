@@ -21,6 +21,7 @@ export async function execute(cwd, [bin, ...args], { signal, line, outputLine, s
   let output = '', failure, timer, deadline, stdoutBytes=0
   const stdoutChunks=[]
   function stop(reason) {
+    if (failure) return
     failure = reason
     if (!child.pid) return
     if (windows) spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'])
@@ -59,6 +60,7 @@ export async function execute(cwd, [bin, ...args], { signal, line, outputLine, s
     try {stderrLine(value)} catch(error) {stop(error)}
   })
   if (line) createInterface({ input: child.stdout }).on('line', value => {
+    if(failure) return
     try { line(value) } catch (error) { stop(error) }
   })
   child.stdin.on('error', () => {})

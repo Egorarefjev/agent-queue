@@ -40,3 +40,16 @@ test('adaptive fix uses last completed developer step, not review or accumulated
   assert.equal(fixDecision({},task).reason,'unknown')
   assert.equal(fixDecision(run,{session:null,calls:[]}).reason,'no_session')
 })
+
+test('review respects provider input and output limits independently of the context window',async t=>{
+  const {inputBudget}=await import('../src/context.js')
+  const dir=fs.mkdtempSync(join(tmpdir(),'queue-limits-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const opencodeConfig=join(dir,'config.json')
+  fs.writeFileSync(opencodeConfig,JSON.stringify({provider:{local:{models:{
+    a:{limit:{context:262144,input:131072,output:8192}},b:{limit:{context:32768,output:4096}}
+  }}}}))
+  assert.equal(inputBudget({opencodeConfig,model:'local/a',contextLimit:131072,explicitContext:null}),131072)
+  assert.equal(inputBudget({opencodeConfig,model:'local/b',contextLimit:32768}),28672)
+  assert.equal(inputBudget({opencodeConfig,model:'local/b',contextLimit:262144}),258048)
+})
