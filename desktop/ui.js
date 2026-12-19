@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const fields = ['repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','preflight','eslintFix','setup','format','checks','plan','push']
+const promptFields=['instructions','planPrompt','buildPrompt','reviewPrompt']
+const fields = [...promptFields,'repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','preflight','eslintFix','setup','format','checks','plan','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun, profiles=[], editingProfile='', draftDefaults, savingProfile=false
 const emptyTask = () => ({id:'',prompt:'',after:''})
@@ -122,6 +123,8 @@ function refreshValidation() {
     :'Изменения настроек по умолчанию сохраняются автоматически.'
   const count = queues.filter(q=>q.selected).reduce((n,q)=>n+q.tasks.length,0)
   $('queue-count').textContent = 'Выбрано задач: ' + count
+  const countPrompts=promptFields.filter(key=>$(key).value.trim()).length
+  $('prompt-summary').textContent='Инструкции для модели'+(countPrompts?' · '+countPrompts+' из 4':'')
   const checksMissing = !$('checks').value.trim()
   $('checks-hint').textContent = checksMissing ? 'Добавьте команду проверки перед запуском.' : 'Одна команда или JSON-массив аргументов на строку.'
   $('checks-hint').classList.toggle('error-text',checksMissing)
@@ -439,7 +442,7 @@ function taskJournal(parent,t,key,run) {
     for(const e of shown) {
       const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
-      item(row,'span',[e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.file].filter(Boolean).join(' · '))
+      item(row,'span',[e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file].filter(Boolean).join(' · '))
       if(e.error) {copyError(row,[e.name,e.code===undefined?'':'Exit '+e.code,e.detail??e.error].filter(Boolean).join('\n'));item(row,'pre',errorText(e.error))}
     }
   }

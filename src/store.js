@@ -27,6 +27,12 @@ export function prepareSettings(config) {
       checks.some(cmd => !Array.isArray(cmd) || !cmd.length || cmd.some(x => typeof x !== 'string'))) {
     throw Error('Provide at least one check as an argument array')
   }
+  const prompts = {}
+  for(const key of ['instructions','planPrompt','buildPrompt','reviewPrompt']) {
+    if(config[key]==null) continue
+    if(typeof config[key]!=='string') throw Error('Invalid prompt: '+key)
+    if(config[key].trim()) prompts[key]=config[key].trim()
+  }
   const opencodeOptions = {}
   for (const key of ['opencodeExecutable','opencodeConfig','opencodeData']) {
     const value = config[key]?.trim()
@@ -54,7 +60,7 @@ export function prepareSettings(config) {
   const setup = config.setup ?? []
   if (!Array.isArray(setup) || setup.some(cmd=>!Array.isArray(cmd)||!cmd.length||cmd.some(x=>typeof x!=='string')||!cmd[0].trim())) throw Error('Invalid setup commands')
   return {
-    repo, base, model, checks, ...opencodeOptions, workDirectory, push: push === true, ...timeouts,
+    repo, base, model, checks, ...prompts, ...opencodeOptions, workDirectory, push: push === true, ...timeouts,
     contextLimit, fixContextThreshold, maxFixAttempts, preflight, eslintFix:config.eslintFix===true, format:validateFormat(config.format),
     plan: config.plan === true, setup,
     // Preserve whether the limit was explicitly selected or inferred from the model.

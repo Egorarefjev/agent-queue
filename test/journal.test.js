@@ -50,3 +50,15 @@ test('full failed command capture keeps ordinary lines and bounds noisy output',
   assert.match(result,/omitted/)
   assert.ok(result.length<65000)
 })
+
+test('skill journal records only the identifier and observed completion',()=>{
+  const call={}
+  for(const input of [{id:'golang-pro'},{name:'code-review'}]) {
+    toolJournal(call,{tool:'skill',state:{status:'completed',input,output:'private body'}},process.cwd())
+  }
+  toolJournal(call,{tool:'skill',state:{status:'error',input:{name:'broken'},error:'missing'}},process.cwd())
+  assert.deepEqual(call.journal.map(e=>e.skill),['golang-pro','code-review','broken'])
+  assert.deepEqual(call.journal.map(e=>e.loaded),[true,true,undefined])
+  assert.equal(call.journal[2].failed,true)
+  assert.doesNotMatch(JSON.stringify(call),/private body/)
+})

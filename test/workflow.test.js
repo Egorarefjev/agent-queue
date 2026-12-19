@@ -15,13 +15,15 @@ test('the full plan is saved and passed to the developer without truncation', as
   git(work,'commit','--allow-empty','-m','base')
   const completePlan = 'Important first constraint\n' + 'Reuse the existing client and verify its contract.\n'.repeat(300) + 'Final check'
   const task = {work,id:'a',prompt:'Plan and implement',base:git(work,'rev-parse','HEAD'),needs:[],results:[]}
-  const run = {plan:true,setup:[],checks:[[process.execPath,'-e','process.exit(0)']]}
+  const run = {instructions:'COMMON',planPrompt:'PLAN_ONLY',buildPrompt:'BUILD_ONLY',reviewPrompt:'REVIEW_ONLY',plan:true,setup:[],checks:[[process.execPath,'-e','process.exit(0)']]}
   const queue = {tasks:[task]}
   const roles = []
   let savedPlan = false
   await develop({run,task,queue,signal:new AbortController().signal,save(){
     if (task.phase === 'plan' && task.plan === completePlan) savedPlan = true
   }},async ({role,prompt})=>{
+    assert.ok(prompt.includes('COMMON')&&prompt.includes(task.prompt))
+    for(const key of ['plan','build','review']) assert.equal(prompt.includes(key.toUpperCase()+'_ONLY'),role===key)
     roles.push(role)
     if (role==='plan') {assert.match(prompt,/entire implementation plan in English/);return completePlan}
     if (role==='build') {
@@ -44,7 +46,7 @@ test('a high-context fix starts fresh with task, plan, worktree status and faile
   git(work,'config','user.email','test@example.org')
   git(work,'commit','--allow-empty','-m','base')
   const task={work,id:'a',prompt:'Original task constraint',plan:'Original plan constraint',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
-  const run={plan:true,contextLimit:1000,fixContextThreshold:70,setup:[],checks:[[process.execPath,'-e','if(require("node:fs").readFileSync("result.txt","utf8")!=="good"){console.error("specific failure");process.exit(1)}']]}
+  const run={buildPrompt:"Developer rules",plan:true,contextLimit:1000,fixContextThreshold:70,setup:[],checks:[[process.execPath,'-e','if(require("node:fs").readFileSync("result.txt","utf8")!=="good"){console.error("specific failure");process.exit(1)}']]}
   const roles=[]
   await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,sessionDecision})=>{
     roles.push(role)
@@ -57,7 +59,7 @@ test('a high-context fix starts fresh with task, plan, worktree status and faile
     if(role==='fix'){
       assert.equal(task.session,null)
       assert.equal(sessionDecision.fresh,true)
-      for(const part of ['Original task constraint','Original plan constraint','result.txt','Previous build summary','specific failure','CHECK <index>']) assert.ok(prompt.includes(part),part)
+      for(const part of ['Developer rules','Original task constraint','Original plan constraint','result.txt','Previous build summary','specific failure','CHECK <index>']) assert.ok(prompt.includes(part),part)
       assert.equal(fs.readFileSync(join(work,'result.txt'),'utf8'),'bad')
       task.session='new'
       fs.writeFileSync(join(work,'result.txt'),'good')

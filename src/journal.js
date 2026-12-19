@@ -75,7 +75,11 @@ export function toolJournal(call,part,work,at=Date.now()) {
   const state=part.state??{}, input=state.input??{}
   const file=projectPath(work,input.filePath??input.path)
   const entry={at,kind:'tool',name:String(part.tool??'unknown').slice(0,80)}
-  if(file) entry.file=file
+  if(entry.name==='skill') {
+    const id=input.id??input.name
+    if(typeof id==='string'&&/^[a-zA-Z0-9._-]{1,100}$/.test(id)) entry.skill=diagnostic(id)
+    if(state.status==='completed') entry.loaded=true
+  } else if(file) entry.file=file
   if(state.status==='error') {
     entry.failed=true
     entry.error=diagnostic(state.error)

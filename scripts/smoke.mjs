@@ -74,6 +74,10 @@ async function smoke() {
       }
       // Save another profile with distinct settings, without changing defaults.
       changeField('profile-name','Agent')
+      changeField('instructions','Shared guidance')
+      changeField('planPrompt','Plan guidance')
+      changeField('buildPrompt','Build guidance')
+      changeField('reviewPrompt','Review guidance')
       changeField('model','different/model')
       changeField('repo',byId('repo').value+'/agent')
       changeField('base','feature')
@@ -83,6 +87,7 @@ async function smoke() {
       byId('profile-save').click()
       await wait(()=>byId('profile-select').value==='Agent')
       switchTo('Kladit')
+      if(byId('planPrompt').value||byId('instructions').value) throw Error('Prompts leaked across profiles')
       if(byId('model').value!=='test/model'||byId('base').value!=='dev'||byId('contextLimit').value!=='262144'||byId('push').checked) throw Error('Profile settings did not switch')
       switchTo('Agent')
       if(byId('model').value!=='different/model'||!byId('repo').value.endsWith('/agent')||byId('checks').value!=='node --test'||!byId('push').checked) throw Error('Second profile not restored')
@@ -110,6 +115,8 @@ async function smoke() {
       const assignment=document.querySelector('.queue-profile select')
       assignment.value='Agent';assignment.dispatchEvent(new Event('change'))
       if(byId('profile-select').value!=='Agent'||byId('model').value!=='different/model'||selected().queues[0].settings.model!=='different/model') throw Error('Assigned profile not displayed or applied')
+      const settings=selected().queues[0].settings
+      if(settings.instructions!=='Shared guidance'||settings.planPrompt!=='Plan guidance'||settings.buildPrompt!=='Build guidance'||settings.reviewPrompt!=='Review guidance') throw Error('Missing profile prompts')
       assignment.value='Kladit';assignment.dispatchEvent(new Event('change'))
       if(byId('profile-select').value!=='Kladit'||byId('model').value!=='test/model') throw Error('Assignment did not display settings')
       switchTo('Agent')
@@ -150,7 +157,7 @@ async function smoke() {
     {id:'001',state:'completed',needs:[],calls:[],results:[]},
     {id:'002',state:'running',needs:['001'],phase:'build',started:now-6000,work:home,
       timeline:[{name:'plan',started:now-6000,finished:now-4000},{name:'build',started:now-4000}],
-      calls:[{role:'build',session:'ses_test',compactions:{count:2,at:now-1000},journal:[{at:now-1000,kind:'tool',name:'edit',file:'src/file.js'},{at:now-2000,kind:'error',error:'full diagnostic token=private'}],started:now-4000,lastOutputAt:now-1000,lastTool:{name:'edit',at:now-1000},
+      calls:[{role:'build',session:'ses_test',compactions:{count:2,at:now-1000},journal:[{at:now-1500,kind:'tool',name:'skill',skill:'golang-pro',loaded:true},{at:now-1000,kind:'tool',name:'edit',file:'src/file.js'},{at:now-2000,kind:'error',error:'full diagnostic token=private'}],started:now-4000,lastOutputAt:now-1000,lastTool:{name:'edit',at:now-1000},
         steps:1,tokens:{input:10,output:20},samples:[{step:1,at:now-1000,input:10,output:20}]}],results:[]},
   ]}]}
   writeFileSync(join(home,'.agent-queue',id+'.json'),JSON.stringify(run))
@@ -168,6 +175,7 @@ async function smoke() {
       document.querySelector('.journal').open=true
       await wait(()=>document.querySelector('.journal-row'))
       if(!document.querySelector('.journal-row').textContent.includes('src/file.js')) throw Error('Tool journal missing path')
+      if(!document.querySelector('.journal').textContent.includes('golang-pro · Загружен')) throw Error('Missing loaded skill')
       document.querySelector('.journal-error .copy-error').click()
       await wait(()=>document.getElementById('copy-status').textContent==='Скопировано')
       if(!document.querySelector('.token-chart') || !document.querySelector('.timeline-track')) throw Error('Missing graphs')
