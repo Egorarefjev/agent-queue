@@ -457,7 +457,7 @@ function taskDetails(parent,run,t,key,live) {
     const verdicts={APPROVE:'Одобрено',CHANGES_REQUIRED:'Требуются исправления',INVALID:'Неоднозначный ответ'}
     item(d,'summary','Ревью · '+(t.reviews.at(-1).parts?'По частям':verdicts[t.reviews.at(-1).verdict]))
     for(const review of t.reviews) {
-      item(d,'strong',(review.final?'Итоговое ревью · ':review.parts?'Часть '+review.part+' / '+review.parts+' · ':'')+verdicts[review.verdict])
+      item(d,'strong',(review.previousTree?'Проверка исправлений · ':review.final?'Итоговое ревью · ':review.parts?'Часть '+review.part+' / '+review.parts+' · ':'')+verdicts[review.verdict])
       if(review.notes) item(d,'p',review.notes)
     }
   }

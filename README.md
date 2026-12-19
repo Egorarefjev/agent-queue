@@ -245,3 +245,12 @@ worktree. They retain the original requirements, profile constraints and
 required findings. The full plan stays available to the reviewer. After edits,
 the runner verifies the new tree and requests review again. Check failures
 continue through the normal diagnostic workflow.
+
+### Follow-up review
+
+After a completed review requests changes, the next reviewer can check the
+original findings and the cumulative Git diff since that review. The reviewer
+must inspect affected callers and regressions and can request FULL_REVIEW.
+The runner falls back to full review for structural or broad changes, unknown
+snapshots, changed review settings, ambiguous replies or insufficient context.
+Scope detection is heuristic. The same checks and approval gate apply in both modes.
