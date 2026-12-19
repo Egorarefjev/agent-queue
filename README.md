@@ -209,3 +209,15 @@ Optional `eslintFix: true` runs the locally installed ESLint with `--fix` on cha
 или правил разработчика следующий вызов разработки или исправления откроет
 новую сессию OpenCode с той же рабочей копией. Для старых сессий без данных
 об инструкциях такой переход возможен и при первом использовании промптов.
+
+### Long-running calls and review severity
+
+Repeated tool failures and repeated identical results do not count as new evidence.
+If such steps persist for the configured idle interval, the runner retries once in
+a fresh session, keeping the worktree. The existing step guard still applies
+without a deadline. A second stall requires attention. This detects repetitive
+tool use, not every form of unproductive exploration.
+
+Reviewers must request changes for concrete critical and major defects.
+Standalone CRITICAL: and MAJOR: findings also block contradictory approvals.
+Minor polish can be deferred.

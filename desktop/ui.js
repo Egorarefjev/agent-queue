@@ -34,6 +34,7 @@ function errorText(error) {
     .replace('Deferred','Задача отложена')
     .replace('No progress or repeated changes','Исправление не изменило результат — повторять одну и ту же попытку бессмысленно.')
     .replace('Fix budget exhausted','Лимит попыток исправления исчерпан.')
+    .replace('Repeated steps without new tool activity','Инструменты повторяют действия без новых результатов.')
     .replace('Ambiguous review verdict','Ревьюер дважды не предоставил однозначный вердикт.')
     .replace('Error excerpts:','Фрагменты ошибок:')
     .replace('Output tail:','Конец вывода:')
@@ -442,7 +443,9 @@ function taskJournal(parent,t,key,run) {
     for(const e of shown) {
       const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
-      item(row,'span',[e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file].filter(Boolean).join(' · '))
+      item(row,'span',[e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
+        e.offset!=null?'со строки '+e.offset:null,e.limit!=null?'до '+e.limit+' строк':null,
+        e.outputBytes!=null?number(e.outputBytes)+' Б':null].filter(Boolean).join(' · '))
       if(e.error) {copyError(row,[e.name,e.code===undefined?'':'Exit '+e.code,e.detail??e.error].filter(Boolean).join('\n'));item(row,'pre',errorText(e.error))}
     }
   }

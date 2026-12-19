@@ -84,6 +84,10 @@ export function toolJournal(call,part,work,at=Date.now()) {
     if(typeof id==='string'&&/^[a-zA-Z0-9._-]{1,100}$/.test(id)) entry.skill=diagnostic(id)
     if(state.status==='completed') entry.loaded=true
   } else if(file) entry.file=file
+  if(part.tool==='read'&&file) {
+    for(const key of ['offset','limit']) if(Number.isSafeInteger(input[key])&&input[key]>=0) entry[key]=input[key]
+    if(typeof state.output==='string') entry.outputBytes=Buffer.byteLength(state.output)
+  }
   if(state.status==='error') {
     entry.failed=true
     entry.error=diagnostic(state.error)

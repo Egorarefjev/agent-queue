@@ -514,3 +514,28 @@ test('one transient recovery preserves partial edits and a persistent failure st
   assert.equal(task.state,'needs_attention')
   assert.equal(task.error,'socket hang up')
 })
+
+test('a tool loop recovers once with original task, plan and partial work',async t=>{
+  const {start,file}=fixture(t)
+  const data=read(file)
+  data.queues[0].tasks.length=1
+  data.queues[0].tasks[0].plan='keep this plan'
+  save(file,data)
+  let builds=0
+  await start({agent:async ({task,role,prompt})=>{
+    if(role==='review')return 'APPROVE'
+    if(!builds++){
+      task.session='stalled'
+      fs.writeFileSync(join(task.work,'progress.txt'),'partial')
+      throw Object.assign(Error('repeated tools'),{code:'TOOL_LOOP'})
+    }
+    assert.equal(task.session,null)
+    assert.match(prompt,/keep this plan/)
+    assert.match(prompt,/Task: A/)
+    assert.match(prompt,/progress.txt/)
+    assert.equal(fs.readFileSync(join(task.work,'progress.txt'),'utf8'),'partial')
+    return 'done'
+  }})
+  assert.equal(builds,2)
+  assert.equal(read(file).queues[0].tasks[0].state,'completed')
+})
