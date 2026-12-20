@@ -3,7 +3,7 @@ import { research } from './research.js'
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
 import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from './journal.js'
-import { recordStep } from './telemetry.js'
+import { recordStep, recordFirstEdit } from './telemetry.js'
 
 // Support the previous Windows launcher without enabling a shell for checks.
 // OpenCode receives prompts through stdin, and arguments must be shell-safe.
@@ -116,6 +116,7 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
             if (lookups.has(fingerprint)) call.repeats=(call.repeats??0)+1
             if (lookups.size<500 && fingerprint.length<4096) lookups.add(fingerprint)
           }
+          recordFirstEdit(call,part,at)
           toolJournal(call,part,task.work,at)
           call.lastEvent = {kind:'tool_use',at}
           persist()

@@ -21,17 +21,21 @@ test('the full plan is saved and passed to the developer without truncation', as
   let savedPlan = false
   await develop({run,task,queue,signal:new AbortController().signal,save(){
     if (task.phase === 'plan' && task.plan === completePlan) savedPlan = true
-  }},async ({role,prompt})=>{
+  }},async ({role,prompt,skills})=>{
     assert.ok(prompt.includes('COMMON')&&prompt.includes(task.prompt))
     for(const key of ['plan','build','review']) assert.equal(prompt.includes(key.toUpperCase()+'_ONLY'),role===key)
     roles.push(role)
     if (role==='plan') {assert.match(prompt,/entire implementation plan in English/);return completePlan}
     if (role==='build') {
       assert.ok(savedPlan)
+      assert.ok(skills.includes('planned-implementation'))
+      assert.doesNotMatch(prompt,/verify it against the current code/)
       assert.ok(prompt.includes(completePlan))
       fs.writeFileSync(join(work,'change.js'),'// implemented\n')
       return 'Done'
     }
+    assert.ok(skills.includes('review'))
+    assert.match(prompt,/verify it against the current code/)
     return 'APPROVE'
   })
   assert.deepEqual(roles,['plan','build','review'])

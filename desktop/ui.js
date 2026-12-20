@@ -413,6 +413,8 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   item(head,'strong',phaseLabel(c.role)+' №'+ordinal)
   if(c.skills?.length) item(box,'small','Навыки QAgent · '+c.skills.join(', '))
   if(c.incremental) item(box,'small','Повторное ревью изменений')
+  if(c.firstEditMs!=null) item(box,'small','До первой операции редактирования · '+duration(c.firstEditMs)+' · поисков и чтений · '+(c.lookupsBeforeEdit??0))
+  else if(c.lookupsBeforeEdit) item(box,'small','Поисков и чтений без редактирования · '+c.lookupsBeforeEdit)
   if(c.repeats) item(box,'small','Повторные запросы чтения и поиска · '+c.repeats)
   if(c.serena!==undefined) item(box,'small',c.serena?'Serena обнаружена':'Поиск по файлам')
   clock(head,()=>duration((active?Date.now():callEnd(c))-(c.started??NaN)))
