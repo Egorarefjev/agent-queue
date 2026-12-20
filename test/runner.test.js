@@ -606,3 +606,37 @@ test('silent OpenCode retries only the interrupted stage and keeps partial edits
     assert.equal(!!task.commit,!persistent)
   }
 })
+
+test('unchanged review correction gets one fresh attempt within the profile budget',async t=>{
+  for(const budget of [1,2]){
+    const {start,file}=fixture(t)
+    const data=read(file),q=data.queues[0]
+    q.tasks.length=1
+    ;(q.settings??data).maxFixAttempts=budget
+    save(file,data)
+    let fixes=0
+    await start({agent:async ({role,task,prompt})=>{
+      const path=join(task.work,'new.sql')
+      if(role==='build'){
+        fs.writeFileSync(path,'SELECT 1;')
+        return 'Added SQL'
+      }
+      if(role==='review'){
+        assert.match(prompt,/missing final newline/)
+        return fs.readFileSync(path,'utf8').endsWith('\n')?'APPROVE':'MAJOR: required newline in new.sql\nCHANGES_REQUIRED'
+      }
+      assert.equal(role,'fix')
+      assert.equal(task.session,null)
+      assert.match(prompt,/required newline in new.sql/)
+      task.session='fix-session'
+      if(++fixes===1)return 'No changes to apply: oldString and newString are identical.'
+      assert.match(prompt,/different edit method/)
+      fs.appendFileSync(path,'\n')
+      return 'Added newline'
+    }})
+    const task=read(file).queues[0].tasks[0]
+    assert.equal(fixes,budget)
+    assert.equal(task.state,budget===2?'completed':'needs_attention')
+    assert.equal(!!task.commit,budget===2)
+  }
+})

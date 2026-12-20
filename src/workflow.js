@@ -182,6 +182,7 @@ export async function develop(ctx, agent = opencode) {
     '\nImplement in place. Start editing once the relevant contracts are clear. The runner executes configured checks after your summary. To request a check reply only CHECK <index>. ' +
     JSON.stringify(menu) + '. Otherwise summarize your changes.'
   const seen = new Set()
+  let previousFailure, retriedStall=false
   const requests = new Set()
   const requestCounts = new Map()
   let verifyOnly=verifyExisting||task.implementationReady
@@ -243,10 +244,22 @@ export async function develop(ctx, agent = opencode) {
     task.lastIssue={at:Date.now(),phase:task.phase,message:diagnostic(issue,Infinity)}
     save()
     const attemptKey=tree+verificationKey(verification)
-    if (seen.has(attemptKey)) throw Error('No progress or repeated changes')
+    const stalled=seen.has(attemptKey)
+    if(stalled) {
+      // Retry an unchanged result once, never an A -> B -> A cycle.
+      if(retriedStall || previousFailure!==attemptKey) throw Error('No progress or repeated changes')
+      if((task.fixAttempts??0)>=(verification.maxFixAttempts??3)) throw Error('Fix budget exhausted')
+      retriedStall=true
+      task.session=null
+      const call=task.calls?.findLast(c=>c.role==='fix')
+      if(call) recordJournal(call,{kind:'recovery',at:Date.now(),name:'Файлы не изменились. Повторяем исправление в новой сессии другим способом'})
+      save()
+    }
+    previousFailure=attemptKey
     seen.add(attemptKey)
     if(reviewIssue&&!fromReview) task.session=null
     reviewIssue=fromReview?issue:null
     prompt = fromReview ? '' : 'Fix only these issues in the existing work. Inspect the failing assertion or diagnostic and change the responsible implementation or genuinely incorrect test. Do not weaken tests, and do not claim a fix without making the necessary change.\n' + issue
+    if(stalled) prompt+='\nThe previous fix left the same file contents after formatting. Inspect the exact affected region and use a different edit method. Never submit identical old and new strings. Verify the change persisted. Do not make unrelated edits to force a diff.'
   }
 }
