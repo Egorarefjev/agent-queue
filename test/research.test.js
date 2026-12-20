@@ -114,3 +114,16 @@ test('review CLI resumes only its own session, counts repeated reads and limits 
   assert.equal(task.calls.at(-1).repeats,1)
   assert.equal(task.session,'developer')
 })
+
+test('public solution searches cannot submit arbitrary text or API keys',async()=>{
+  for(const [provider,host] of [['npm','registry.npmjs.org'],['github','api.github.com']]) {
+    await assert.rejects(lookup(provider+'-retry?private',assert.fail),/Unknown/)
+    const result=await lookup(provider+'-retry',async (url,headers)=>{
+      assert.equal(new URL(url).hostname,host)
+      assert.equal(headers,undefined)
+      assert.match(url,/exponential\+backoff/)
+      return 'candidates'
+    })
+    assert.match(result,/Do not install/)
+  }
+})

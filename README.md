@@ -180,7 +180,7 @@ They never stop a task. An unchanged rejected tree stops before another review.
 
 The local qdocs MCP tool accepts only named topics in src/docs-server.js.
 Requests go to fixed public documentation URLs (including upstream GitHub
-sources). If CONTEXT7_API_KEY is set when starting the runner, the tool first
+sources) or fixed GitHub and npm searches for public candidates. If CONTEXT7_API_KEY is set when starting the runner, the tool first
 uses the Context7 API with a fixed library ID and query. The key is inherited
 by OpenCode and its child tools. Use only trusted installations. No free-text
 search, arbitrary URLs or registry installation. Check versions against the
