@@ -166,7 +166,7 @@ test('repeating identical failed work stops and preserves the actual issue',asyn
     if(role==='build')fs.writeFileSync(join(work,'result.txt'),'bad')
     return 'Done'
   }),/No progress or repeated changes/)
-  assert.deepEqual(roles,['build','fix'])
+  assert.deepEqual(roles,['build','fix','fix'])
   assert.match(task.lastIssue.message,/current failure/)
   assert.equal(fs.readFileSync(join(work,'result.txt'),'utf8'),'bad')
 })

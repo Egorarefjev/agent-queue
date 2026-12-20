@@ -32,7 +32,7 @@ function errorText(error) {
     .replace('Missing saved worktree','Сохранённая рабочая папка отсутствует')
     .replace('Another run is active','Другой запуск уже выполняется')
     .replace('Deferred','Задача отложена')
-    .replace('No progress or repeated changes','Исправление не изменило результат — повторять одну и ту же попытку бессмысленно.')
+    .replace('No progress or repeated changes','Исправления повторяются. Проверьте последнее замечание и журнал попыток.')
     .replace('Fix budget exhausted','Лимит попыток исправления исчерпан.')
     .replace('Repeated steps without new tool activity','Инструменты повторяют действия без новых результатов.')
     .replace('Ambiguous review verdict','Ревьюер дважды не предоставил однозначный вердикт.')
