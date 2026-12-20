@@ -577,3 +577,32 @@ test('resuming a legacy named branch publishes a readable commit without renamin
   await start({agent})
   assert.equal(git(repo,'log','-1','--format=%s',q.branch),'Сохранить версии конфигураций')
 })
+
+test('silent OpenCode retries only the interrupted stage and keeps partial edits',async t=>{
+  for(const persistent of [false,true]){
+    const {start,file}=fixture(t)
+    const data=read(file)
+    data.queues[0].tasks.length=1
+    save(file,data)
+    const roles=[]
+    await start({agent:async ctx=>{
+      const {task,role,prompt}=ctx
+      roles.push(role)
+      const path=join(task.work,'partial.txt')
+      if(roles.length===1){
+        fs.writeFileSync(path,'saved')
+        task.session='interrupted'
+      } else if(role==='build'){
+        assert.equal(task.session,null)
+        assert.match(prompt,/partial.txt/)
+        assert.equal(fs.readFileSync(path,'utf8'),'saved')
+      }
+      if(persistent||roles.length===1) throw Object.assign(Error('silent'),{code:'IDLE_TIMEOUT'})
+      return agent(ctx)
+    }})
+    const task=read(file).queues[0].tasks[0]
+    assert.deepEqual(roles,persistent?['build','build']:['build','build','review'])
+    assert.equal(task.state,persistent?'needs_attention':'completed')
+    assert.equal(!!task.commit,!persistent)
+  }
+})
