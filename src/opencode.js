@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { research } from './research.js'
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
 import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from './journal.js'
@@ -24,9 +25,11 @@ function providerError(message) {
   return error
 }
 
-export async function opencode({run, task, role, prompt, signal, save, sessionDecision}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
+export async function opencode({run, task, role, prompt, signal, save, sessionDecision, reviewer, skills, instructions, background}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
   const write = role === 'build' || role === 'fix'
-  const session = write && task.session
+  const session = write ? task.session : role==='review' ? reviewer : null
+  if (reviewer && (role!=='review' || reviewer===task.session ||
+    !task.calls.some(c=>c.role==='review' && c.session===reviewer && c.success && c.model===run.model))) throw Error('Invalid reviewer session')
   const args = [...command, 'run', '--format', 'json', '--model', run.model,
     '--agent', write ? 'build' : 'plan']
   if (session) args.push('--session', session)
@@ -37,11 +40,14 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
     edit:write ? {'*':'allow','*.env':'deny','*.env.*':'deny','.git':'deny','.git/**':'deny'} : 'deny',
     external_directory:'deny', bash:'deny',
   }
-  const env = {OPENCODE_CONFIG_CONTENT:JSON.stringify({permission})}
+  const mcp=research(task.work,permission)
+  const env = {OPENCODE_CONFIG_CONTENT:JSON.stringify({permission,mcp})}
+  if(process.env.CONTEXT7_API_KEY) env.CONTEXT7_API_KEY=process.env.CONTEXT7_API_KEY
+  const lookups=new Set()
   const config = run.opencodeConfig || process.env.OPENCODE_CONFIG
   if (config) env.OPENCODE_CONFIG = config
   if (run.opencodeData) env.XDG_DATA_HOME = run.opencodeData
-  const call = {role, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
+  const call = {role, skills, incremental:!!reviewer, serena:!!mcp.serena, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
   if (sessionDecision) call.sessionDecision = sessionDecision
   task.calls.push(call)
   let lastSavedAt = 0
@@ -54,7 +60,7 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
   try {
     const invocation = opencodeInvocation(args)
     const {code} = await execute(task.work, invocation.args, {
-      signal, idle:run.idleTimeout, timeout:run.agentTimeout, input:prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
+      signal, idle:run.idleTimeout, timeout:run.agentTimeout, input:instructions ? instructions+"\n"+prompt : prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
       stderrLine:line=>stderr.add(line),
       activity() {
         const now = Date.now()
@@ -104,6 +110,12 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
           const key = 'tool:' + tool
           call.tools[key] = (call.tools[key] || 0) + 1
           call.lastTool = {name:tool,at}
+          if (tool==='edit'||tool==='write'||tool==='apply_patch') lookups.clear()
+          if (['read','grep','glob','list','qdocs_lookup','serena_find_symbol','serena_find_referencing_symbols','serena_get_symbols_overview'].includes(tool) && part.state?.input) {
+            const fingerprint=JSON.stringify([tool,part.state.input])
+            if (lookups.has(fingerprint)) call.repeats=(call.repeats??0)+1
+            if (lookups.size<500 && fingerprint.length<4096) lookups.add(fingerprint)
+          }
           toolJournal(call,part,task.work,at)
           call.lastEvent = {kind:'tool_use',at}
           persist()
@@ -148,7 +160,13 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
     call.finished = Date.now()
     call.ms = call.finished - call.started
     persist()
-    const compactions=await inspectCompactions({work:task.work,session:call.session,command,env,signal,invocation:opencodeInvocation})
-    if(compactions) { call.compactions=compactions;persist() }
+    const collect = async () => {
+      const start=Date.now()
+      const compactions=await inspectCompactions({work:task.work,session:call.session,command,env,signal,invocation:opencodeInvocation})
+      call.exportMs=Date.now()-start
+      if(compactions) call.compactions=compactions
+    }
+    if(background) background(collect)
+    else {await collect();persist()}
   }
 }

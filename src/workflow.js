@@ -1,3 +1,5 @@
+import { dependencyIssue } from './dependencies.js'
+import { guidance, handoff } from './guidance.js'
 import { createHash } from 'node:crypto'
 import { git, snapshot } from './git.js'
 import { execute } from './process.js'
@@ -21,7 +23,7 @@ export async function develop(ctx, agent = opencode) {
     startPhase(task,name)
     save()
   }
-  async function ask(role, prompt, settings=refresh(), recovered=false) {
+  async function ask(role, prompt, settings=refresh(), recovered=false, reviewer) {
     const request=prompt
     run = settings
     const previous = task.calls?.findLast(c=>c.session===task.session && c.model)
@@ -71,7 +73,8 @@ export async function develop(ctx, agent = opencode) {
     phase(role)
     const resuming=!!task.session && (role==='build'||role==='fix')
     try {
-      return await agent({...ctx, run, role, prompt, sessionDecision})
+      const skill=guidance(role,task)
+      return await agent({...ctx, run, role, prompt, sessionDecision, reviewer, skills:skill.ids, instructions:skill.text})
     } catch(error) {
       signal.throwIfAborted()
       const lostSession=resuming&&['CONTEXT_OVERFLOW','SESSION_MISSING'].includes(error.code)
@@ -124,13 +127,18 @@ export async function develop(ctx, agent = opencode) {
     return 'Command: '+diagnostic(argv[0],Infinity)+' ('+kind+')\nExit '+code+'\n'+message
   }
   const format = (settings) => formatChanges({work:task.work,base:task.base,commands:settings.format,eslintFix:settings.eslintFix,runCheck:check})
+  const guard=()=>dependencyIssue(task.work,task.base,snapshot(task.work,task.base,{checkWhitespace:false}))
+  const rejected=new Map()
   async function verify(verification) {
     const checksKey=createHash('sha256').update(JSON.stringify([task.base,verification.setup,verification.format,verification.eslintFix,verification.checks])).digest('hex')
     const reuse=task.verified?.key===checksKey &&
       task.verified.tree===snapshot(task.work,task.base,{checkWhitespace:false})
-    let issue = reuse ? null : await format(verification)
+    let issue = reuse ? null : ((verification.format?.length||verification.eslintFix) && guard()) || await format(verification)
     if(!issue) phase('verify')
     const tree = snapshot(task.work, task.base,{checkWhitespace:false})
+    issue ||= dependencyIssue(task.work,task.base,tree)
+    const previous=rejected.get(tree+verificationKey(verification))
+    if(!issue && previous) return {tree,previous}
     if(reuse && tree!==task.verified.tree) return {restart:true}
     if(!issue) {
       try {git(task.work,'diff','--check',task.base,tree)}
@@ -175,7 +183,7 @@ export async function develop(ctx, agent = opencode) {
     save()
   }
   menu = run.checks.map((cmd,i) => [i,...cmd])
-  const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan : ''
+  const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan + handoff(task) : ''
   const formatNotice = (run.format?.length || run.eslintFix) ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
   const resume=task.buildStarted?'\nContinue interrupted work. Inspect existing changes first and preserve completed work.':''
   let prompt = brief + plan + formatNotice + resume +
@@ -184,6 +192,7 @@ export async function develop(ctx, agent = opencode) {
   const seen = new Set()
   let previousFailure, retriedStall=false
   const requests = new Set()
+  const syntaxChecks = new Set()
   const requestCounts = new Map()
   let verifyOnly=verifyExisting||task.implementationReady
   const verificationKey=settings=>JSON.stringify([settings.checks,settings.format,settings.eslintFix,settings.model,settings.contextLimit,settings.instructions,settings.reviewPrompt])
@@ -204,13 +213,27 @@ export async function develop(ctx, agent = opencode) {
         const index = Number(answer.slice(6))
         if (!run.checks[index]) throw Error('Invalid check request')
         const request=JSON.stringify([run.checks[index],run.instructions,run.buildPrompt,snapshot(task.work,task.base,{checkWhitespace:false})])
+        if(syntaxChecks.has(request)) {
+          if(requests.has('reused:'+request)) throw Error('Repeated check request without progress')
+          requests.add('reused:'+request)
+          task.reusedChecks=(task.reusedChecks??0)+1
+          answer=await ask('fix','Check passed (same syntax input). Continue without repeating this check.')
+          continue
+        }
         if(requests.has(request)) throw Error('Repeated check request without progress')
         requests.add(request)
         const command=JSON.stringify(run.checks[index])
         const count=requestCounts.get(command)??0
         if(count>(run.maxFixAttempts??3)) throw Error('Requested check fix budget exhausted')
         requestCounts.set(command,count+1)
-        const failure = await format(refresh()) || await check(run.checks[index], 'requested:' + index)
+        const cmd=run.checks[index]
+        const failure = guard() || await format(refresh()) || guard() || await check(cmd, 'requested:' + index)
+        if(!failure && cmd.length===3 && cmd[0]==='node' && cmd[1]==='--check' &&
+          /^[a-zA-Z0-9_][a-zA-Z0-9_./-]*\.[cm]?js$/.test(cmd[2]) && !cmd[2].includes('..')) {
+          const checked=snapshot(task.work,task.base,{checkWhitespace:false})
+          if(git(task.work,'ls-tree',checked,'--',cmd[2]).startsWith('100'))
+            syntaxChecks.add(JSON.stringify([cmd,run.instructions,run.buildPrompt,checked]))
+        }
         answer = await ask('fix', (failure || 'Check passed') + '\nContinue the same task.')
       }
       if(role==='fix') task.fixAttempts=(task.fixAttempts??0)+1
@@ -226,13 +249,14 @@ export async function develop(ctx, agent = opencode) {
     const {tree}=result
     let {issue}=result
     const fromReview=!issue
-    if (!issue) {
+    if(result.previous) issue=result.previous
+    else if (!issue) {
       const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
       const reviewer=refresh()
       if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
       issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+plan,save,
         current:()=>verificationKey(reviewer)===verificationKey(refresh()),
-        ask:(role,prompt)=>ask(role,prompt,reviewer)})
+        ask:(role,prompt,session)=>ask(role,prompt,reviewer,false,session)})
       if(issue===null) {verifyOnly=true;continue}
       if(!issue && verificationKey(verification)===verificationKey(refresh())) {
         delete task.lastIssue
@@ -244,6 +268,7 @@ export async function develop(ctx, agent = opencode) {
     task.lastIssue={at:Date.now(),phase:task.phase,message:diagnostic(issue,Infinity)}
     save()
     const attemptKey=tree+verificationKey(verification)
+    if(fromReview) rejected.set(attemptKey,issue)
     const stalled=seen.has(attemptKey)
     if(stalled) {
       // Retry an unchanged result once, never an A -> B -> A cycle.

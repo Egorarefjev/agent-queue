@@ -70,7 +70,11 @@ export function workspace(root, run, queue, task, save) {
 
 export function snapshot(work, base, {checkWhitespace=true} = {}) {
   if (git(work, 'rev-parse', 'HEAD') !== base) throw Error('Unexpected HEAD')
-  git(work, 'add', '-A')
+  // Keep the language server's local project cache out of task commits.
+  if (existsSync(join(work,'.serena'))) {
+    git(work,'add','-u')
+    git(work,'add','-A','--','.',':(exclude).serena')
+  } else git(work, 'add', '-A')
   const files = git(work, 'diff', '--cached', '--name-only', '-z', base).split('\0')
   if (files.some(file => /(^|\/)(\.env($|\.)|id_rsa$|id_ed25519$|[^/]+\.(pem|key)$)/i.test(file))) {
     throw Error('Sensitive filename in changes')

@@ -260,3 +260,37 @@ must inspect affected callers and regressions and can request FULL_REVIEW.
 The runner falls back to full review for structural or broad changes, unknown
 snapshots, changed review settings, ambiguous replies or insufficient context.
 Scope detection is heuristic. The same checks and approval gate apply in both modes.
+## Automatic research and verification (OpenCode 1.x)
+
+Agent Queue reads role instructions from its own `skills/` directory. Project
+AGENTS.md and skills stay in place. Planning remains optional and sequential.
+The developer receives the plan and paths from successful planner reads. A
+small fix on already reviewed paths may resume the independent reviewer with
+the delta. New paths, schema/migration edits, large changes, model changes,
+high measured context usage and incompatible settings get a fresh full review.
+Repeated reads are estimates based on matching arguments between edits.
+They never stop a task. An unchanged rejected tree stops before another review.
+
+The local qdocs MCP tool accepts only named topics in src/docs-server.js.
+Requests go to fixed public documentation URLs (including upstream GitHub
+sources) or fixed GitHub and npm searches for public candidates. If CONTEXT7_API_KEY is set when starting the runner, the tool first
+uses the Context7 API with a fixed library ID and query. The key is inherited
+by OpenCode and its child tools. Use only trusted installations. No free-text
+search, arbitrary URLs or registry installation. Check versions against the
+project because upstream docs can describe newer releases.
+
+An installed serena executable on PATH enables three symbol lookup tools.
+Otherwise the normal file tools remain available. No automatic downloads.
+Serena may start language servers and create .serena metadata in a worktree.
+Untracked root .serena files are excluded from task snapshots. Tool
+permissions are not an OS sandbox. Review project configuration and plugins.
+
+Dependency changes require separate human action outside the queue. The
+runner compares Git snapshots against the task base, including deleted and
+renamed files. Only scripts may change in existing package.json files.
+Other covered manifests and lockfiles are listed in src/dependencies.js.
+This is a diff policy, not protection against arbitrary commands in scripts,
+ignored files, setup steps or unrecognized package managers. Review scripts.
+Only repeated intermediate node --check requests for the same tracked source
+tree are reused. Final checks follow the existing verification and resume rules. Session statistics
+are exported in the background and drained before releasing the run lock.
