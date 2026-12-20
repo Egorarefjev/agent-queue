@@ -294,3 +294,10 @@ ignored files, setup steps or unrecognized package managers. Review scripts.
 Only repeated intermediate node --check requests for the same tracked source
 tree are reused. Final checks follow the existing verification and resume rules. Session statistics
 are exported in the background and drained before releasing the run lock.
+
+With a saved plan, build and fix calls start from the planned change or failing
+case. They check the relevant code and expand research if the evidence calls
+for it. The developer receives the complete plan plus up to four additional
+paths. Independent review still verifies the plan against current code.
+The call card counts completed lookups and measures elapsed time to the first
+successful edit tool event per call. This does not guarantee a nonempty diff.

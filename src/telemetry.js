@@ -34,3 +34,15 @@ export function recordStep(call, part, at = Date.now()) {
   }
   ;(call.samples ??= []).push(sample)
 }
+
+// A completed edit tool is observable even when the resulting diff is empty.
+export function recordFirstEdit(call, part, at) {
+  if (!['build','fix'].includes(call.role) || call.firstEditMs !== undefined) return
+  const {tool,state}=part
+  if (state?.status!=='completed' || state.error) return
+  if (['edit','write','apply_patch','multiedit'].includes(tool)) {
+    call.firstEditMs=Math.max(0,at-call.started)
+  } else if (['read','grep','glob','list','qdocs_lookup'].includes(tool) || tool?.startsWith?.('serena_')) {
+    call.lookupsBeforeEdit=(call.lookupsBeforeEdit??0)+1
+  }
+}

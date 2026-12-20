@@ -183,7 +183,8 @@ export async function develop(ctx, agent = opencode) {
     save()
   }
   menu = run.checks.map((cmd,i) => [i,...cmd])
-  const plan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan + handoff(task) : ''
+  const reviewPlan = task.plan ? '\nPlan from the planning session (verify it against the current code):\n' + task.plan : ''
+  const plan = task.plan?.trim() ? '\nImplementation plan (check relevant assumptions as you edit):\n' + task.plan + handoff(task) : ''
   const formatNotice = (run.format?.length || run.eslintFix) ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
   const resume=task.buildStarted?'\nContinue interrupted work. Inspect existing changes first and preserve completed work.':''
   let prompt = brief + plan + formatNotice + resume +
@@ -254,7 +255,7 @@ export async function develop(ctx, agent = opencode) {
       const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
       const reviewer=refresh()
       if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
-      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+plan,save,
+      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+reviewPlan,save,
         current:()=>verificationKey(reviewer)===verificationKey(refresh()),
         ask:(role,prompt,session)=>ask(role,prompt,reviewer,false,session)})
       if(issue===null) {verifyOnly=true;continue}
