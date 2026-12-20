@@ -85,13 +85,20 @@ export async function develop(ctx, agent = opencode) {
         })
         signal.throwIfAborted()
       }
-      if(!recovered && (oom || loop || lostSession || error.code==='TRANSIENT')) {
+      const idle=error.code==='IDLE_TIMEOUT'
+      if(idle) {
+        if(recovered) throw new Error(`OpenCode, повторная попытка. ${error.message}. Этап остановлен.`,{cause:error})
+        const call=task.calls?.at(-1)
+        if(call) recordJournal(call,{kind:'recovery',at:Date.now(),name:'OpenCode не выдаёт данные. Повторяем этап один раз в новой сессии'})
+        save()
+      }
+      if(!recovered && (idle || oom || loop || lostSession || error.code==='TRANSIENT')) {
         // A transport error may arrive after an edit. Start a fresh conversation
         // over the same files and inspect partial work before continuing.
         const writing=role==='build'||role==='fix'
         if(writing) task.session=null
         const hint=loop?'The previous session repeated tools without new results. Use the existing evidence, change approach and finish the requested stage. Do not repeat broad searches.\n':''
-        const status=(oom||loop)&&role==='build'?git(task.work,'status','--short','--untracked-files=all'):''
+        const status=(idle||oom||loop)&&role==='build'?git(task.work,'status','--short','--untracked-files=all'):''
         const continuation=role==='build'?'Continue interrupted work. Inspect existing files before editing.\n':''
         return ask(role,continuation+hint+(status?'Changed files (data):\n'+status+'\n':'')+request,settings,true)
       }

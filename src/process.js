@@ -31,7 +31,7 @@ export async function execute(cwd, [bin, ...args], { signal, line, outputLine, s
   }
   function reset() {
     clearTimeout(timer)
-    timer = setTimeout(() => stop(Error('No output before idle limit')), idle)
+    timer = setTimeout(() => stop(Object.assign(Error(`Процесс не выводил данные ${idle/1000} с`),{code:'IDLE_TIMEOUT'})), idle)
   }
   const abort = () => stop(signal.reason)
   signal?.addEventListener('abort', abort, {once:true})

@@ -212,6 +212,12 @@ Optional `eslintFix: true` runs the locally installed ESLint with `--fix` on cha
 
 ### Long-running calls and review severity
 
+If OpenCode emits no stdout or stderr for `idleTimeout` (default 15 minutes),
+the runner stops that process and retries the interrupted call once in a new
+session with the same worktree. This shares the recovery attempt with other
+transient errors. Silence alone never triggers a model reload. The total
+process deadline and manual cancellation do not trigger this retry.
+
 Repeated tool failures and repeated identical results do not count as new evidence.
 If such steps persist for the configured idle interval, the runner retries once in
 a fresh session, keeping the worktree. The existing step guard still applies
