@@ -3,14 +3,17 @@ import assert from 'node:assert/strict'
 import { guidance, handoff } from '../src/guidance.js'
 import { recordFirstEdit } from '../src/telemetry.js'
 
-test('saved plans replace broad research only for implementation and fixes',()=>{
+test('only planned builds use planned implementation, fixes always diagnose',()=>{
   const planned={plan:'Update the route'}
-  for(const role of ['build','fix']) {
-    assert.deepEqual(guidance(role,planned).ids,['planned-implementation','checks'])
-    assert.match(guidance(role,planned).text,/Never install packages/)
-    for(const plan of [undefined,'  ']) assert.ok(guidance(role,{plan}).ids.includes('solution-research'))
+  assert.deepEqual(guidance('build',planned).ids,['planned-implementation','checks'])
+  for(const plan of [undefined,'  ',planned.plan]) {
+    const fix=guidance('fix',{plan})
+    assert.deepEqual(fix.ids,['correction','checks'])
+    assert.match(fix.text,/Never install packages/)
+    if(!plan?.trim()) assert.ok(guidance('build',{plan}).ids.includes('solution-research'))
   }
   assert.ok(guidance('plan',planned).ids.includes('solution-research'))
+  assert.match(guidance('plan',planned).text,/affected documentation/)
   assert.deepEqual(guidance('review',planned).ids,['review','impact'])
 })
 
