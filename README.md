@@ -57,7 +57,7 @@ The queue number starts at 1. Run `npm test` to exercise the scheduler, mock age
 
 ## What happens during a run
 
-One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. The reviewer receives the whole diff when the estimated prompt fits. Multipart reviews require approval of every part and a final cross-component review. Fixes reuse the developer session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retries reuse saved work and validate the Git tree before reusing completed checks or reviews. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
+One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. The reviewer receives the whole diff when the estimated prompt fits. Multipart reviews require approval of every part and a final cross-component review. Check failures can reuse the developer session. Review corrections start in a dedicated session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retries reuse saved work and validate the Git tree before reusing completed checks or reviews. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
 
 Use **Отложить текущую** to defer a task and continue independent work. Dependents wait until a successful retry. Pause stops the current worker. Choose **История** and **Продолжить запуск** after a pause or interruption. Use **Повторить** for failed or deferred tasks. After a hard crash, ensure no orphaned worker is still writing before resuming.
 
@@ -115,11 +115,11 @@ QAgent сначала отправляет весь diff. При явной ош
 Для нового запуска задайте размер контекста в токенах (например, 262144 для
 256K). При пустом поле используется лимит выбранной модели в указанном
 opencode.json, если это обычный JSON и лимит найден. Порог новой сессии
-настраивается (по умолчанию 70%, 0 отключает адаптацию). На этапе fix
+настраивается (по умолчанию 70%, 0 отключает адаптацию). При исправлении ошибок проверок
 сравнивается общее число токенов последнего завершённого шага текущей
 сессии разработки с заданным лимитом. Это оценка, а не измерение KV-кэша.
 Если финальный шаг не получен или счётчик недостоверен, сессия сохраняется.
-При достижении порога новая сессия получает исходную задачу, план, список
+При достижении порога вне исправлений ревью новая сессия получает задачу, план, список
 изменённых файлов, предыдущую сводку и диагностику. Рабочая копия и бюджет
 попыток не сбрасываются. План и ревью по-прежнему независимы.
 
@@ -269,7 +269,7 @@ small fix on already reviewed paths may resume the independent reviewer with
 the delta. New paths, schema/migration edits, large changes, model changes,
 high measured context usage and incompatible settings get a fresh full review.
 Repeated reads are estimates based on matching arguments between edits.
-They never stop a task. An unchanged rejected tree stops before another review.
+Repeated lookups alone do not stop a task. An unchanged rejected tree skips redundant review and allows one fresh correction within the remaining budget.
 
 The local qdocs MCP tool accepts only named topics in src/docs-server.js.
 Requests go to fixed public documentation URLs (including upstream GitHub
@@ -295,9 +295,12 @@ Only repeated intermediate node --check requests for the same tracked source
 tree are reused. Final checks follow the existing verification and resume rules. Session statistics
 are exported in the background and drained before releasing the run lock.
 
-With a saved plan, build and fix calls start from the planned change or failing
-case. They check the relevant code and expand research if the evidence calls
-for it. The developer receives the complete plan plus up to four additional
+Only the initial implementation uses planned-implementation. Enabling planning
+after development has started does not trigger retrospective planning.
+Fix calls use correction guidance even with a saved plan. A fresh diagnostic
+session can use the plan as background. Review corrections keep the findings
+through check failures and pauses without reintroducing the implementation plan.
+The initial developer receives the complete plan plus up to four additional
 paths. Independent review still verifies the plan against current code.
 The call card counts completed lookups and measures elapsed time to the first
 successful edit tool event per call. This does not guarantee a nonempty diff.

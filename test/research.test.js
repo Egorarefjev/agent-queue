@@ -127,3 +127,73 @@ test('public solution searches cannot submit arbitrary text or API keys',async()
     assert.match(result,/Do not install/)
   }
 })
+
+test('review corrections keep blockers across a pause and a failing verification',async t=>{
+  const {ctx,task,run,write}=fixture(t)
+  task.plan='Original plan contents'
+  run.checks=[[process.execPath,'-e',`if(require('node:fs').readFileSync('file.js','utf8')==='partial'){
+    console.error('broken assertion');process.exit(1)
+  }`]]
+  const roles=[]
+  await assert.rejects(develop(ctx,async ({role,skills,prompt})=>{
+    roles.push(role)
+    if(role==='build') {
+      assert.ok(skills.includes('planned-implementation'))
+      write('file.js','initial')
+      return 'built'
+    }
+    if(role==='review') return 'MAJOR: wrong owner\nCHANGES_REQUIRED'
+    assert.deepEqual(skills,['correction','checks'])
+    assert.match(prompt,/wrong owner/)
+    write('file.js','partial')
+    throw Error('interrupted')
+  }),/interrupted/)
+  assert.match(task.pendingReview,/wrong owner/)
+  const restored=JSON.parse(JSON.stringify(task))
+  await develop({...ctx,task:restored,queue:{tasks:[restored]}},async ({role,skills,prompt})=>{
+    roles.push(role)
+    if(role==='review') {
+      assert.ok(skills.includes('review'))
+      return 'APPROVE'
+    }
+    assert.equal(role,'fix')
+    assert.deepEqual(skills,['correction','checks'])
+    assert.match(prompt,/wrong owner/)
+    assert.match(prompt,/broken assertion/)
+    assert.doesNotMatch(prompt,/Original plan contents/)
+    write('file.js','finished')
+    return 'fixed'
+  })
+  assert.deepEqual(roles,['build','review','fix','fix','review'])
+  assert.equal(restored.pendingReview,undefined)
+})
+
+test('enabling planning during verification never replans existing work',async t=>{
+  const {ctx,task,run,write}=fixture(t)
+  task.implementationReady=true
+  run.plan=true
+  write('file.js','done')
+  const roles=[]
+  await develop(ctx,async ({role})=>{roles.push(role);return 'APPROVE'})
+  assert.deepEqual(roles,['review'])
+})
+
+test('requested checks retain correction guidance across success and failure',async t=>{
+  const {ctx,task,run,write}=fixture(t)
+  task.plan='Implementation proposal'
+  run.checks=[[process.execPath,'--check','file.js']]
+  let fixes=0
+  await develop(ctx,async ({role,skills,prompt})=>{
+    if(role==='build') {write('file.js','const =');return 'CHECK 0'}
+    if(role==='review') return 'APPROVE'
+    assert.deepEqual(skills,['correction','checks'])
+    if(!fixes++) {
+      assert.match(prompt,/SyntaxError/)
+      write('file.js','const value = 1')
+      return 'CHECK 0'
+    }
+    assert.match(prompt,/Check passed/)
+    return 'done'
+  })
+  assert.equal(fixes,2)
+})
