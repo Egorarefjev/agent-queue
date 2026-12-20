@@ -19,6 +19,16 @@ export function renderReport(run) {
       lines.push('','### '+task.id,'','Состояние: '+(states[task.state]??task.state))
       const phases=(task.timeline??[]).filter(p=>Number.isFinite(p.finished)&&Number.isFinite(p.started))
       if(phases.length) lines.push('','Время работы: '+Math.round(phases.reduce((n,p)=>n+Math.max(0,p.finished-p.started),0)/1000)+' с')
+      if(task.reusedChecks) lines.push('', 'Повторно использовано проверок синтаксиса: '+task.reusedChecks)
+      const calls=task.calls??[]
+      if(calls.length) {
+        const repeats=calls.reduce((n,c)=>n+(c.repeats??0),0)
+        const tools=calls.reduce((n,c)=>n+Object.values(c.tools??{}).reduce((a,b)=>a+b,0),0)
+        lines.push('', 'Вызовы инструментов: '+tools+' · повторные запросы: '+repeats+' · ревью по изменениям: '+calls.filter(c=>c.incremental).length)
+        const times=new Map()
+        for(const c of calls) times.set(c.role,(times.get(c.role)??0)+(c.ms??0))
+        lines.push('', 'Время модели по ролям (с): '+[...times].map(([k,v])=>k+' '+Math.round(v/1000)).join(' · '))
+      }
       const tokens=['input','output','reasoning','cacheRead','cacheWrite'].flatMap(key=>{
         const values=(task.calls??[]).map(c=>c.tokens?.[key]).filter(Number.isFinite)
         return values.length?[key+': '+values.reduce((a,b)=>a+b,0)]:[]

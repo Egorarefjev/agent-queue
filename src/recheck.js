@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { git } from './git.js'
-import { estimateTokens, inputBudget } from './context.js'
+import { contextUsage, estimateTokens, inputBudget } from './context.js'
 import { diagnostic } from './journal.js'
 import { parseReview, reviewChanges, reviewInstructions } from './review.js'
 
@@ -41,8 +41,12 @@ export async function reviewTask(options) {
         'Previous blockers:',last.findings,'Correction diff:',delta].filter(Boolean).join('\n\n')
       if(estimateTokens(prompt)<=inputBudget(run)&&estimateTokens(prompt)<estimateTokens(brief+diff+reviewInstructions)) {
         let answer
-        try { answer=await ask('review',prompt) }
-        catch(error) { if(error.code!=='CONTEXT_OVERFLOW') throw error }
+        try {
+          const call=task.calls?.findLast(c=>c.role==='review'&&c.success)
+          const session=call?.model===run.model && !(contextUsage(call,run.contextLimit)?.percent>=70) ? call?.session : undefined
+          answer=await ask('review',prompt,session)
+        }
+        catch(error) { if(!['CONTEXT_OVERFLOW','SESSION_MISSING'].includes(error.code)) throw error }
         if(!current()) return null
         const result=parseReview(answer??'')
         if(result.verdict!=='INVALID'&&!answer.includes('FULL_REVIEW')) {
