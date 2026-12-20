@@ -15,3 +15,16 @@ export function parseReview(answer) {
   }
   return {verdict,notes}
 }
+
+// A reviewer session belongs to one task and one active workflow. Resume only
+// after a confirmed rejection, on small changes to previously reviewed paths.
+export function followupReview(work, base, tree, previous, model, git) {
+  if (!previous?.session || previous.model !== model || previous.tree===tree) return
+  const paths = (from,to)=>git(work,'diff','--no-renames','--name-only','-z',from,to).split('\0').filter(Boolean)
+  const original = new Set(paths(base,previous.tree))
+  const changed = paths(previous.tree,tree)
+  if (changed.length>6 || changed.some(p=>!original.has(p) || /migration|schema|package\.json/i.test(p))) return
+  const delta = git(work,'diff','--no-ext-diff',previous.tree,tree)
+  if (!delta || delta.length>12000) return
+  return {session:previous.session,prompt:'Recheck your previous blocking findings and the complete resulting change, including interactions. Read current files as needed.\n'+reviewInstructions+'\nChanges since your last review:\n'+delta}
+}

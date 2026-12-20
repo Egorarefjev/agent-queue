@@ -42,6 +42,8 @@ export async function executeRun(root, id, {signal = new AbortController().signa
   const file = join(root, id + '.json')
   const release = await acquireRunLock(root)
   let report
+  let pending=Promise.resolve()
+  const background=collect=>{pending=pending.then(collect).catch(()=>{})}
   try {
     const run = read(file)
     run.createdAt??=reportStartedAt(run)
@@ -108,7 +110,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
         let tree
         try {
           workspace(root,settings(),queue,task,save)
-          tree = await develop({run:settings(),refresh:settings,task,queue,signal,save,verifyExisting:verifyExisting.has(task)}, agent)
+          tree = await develop({background,run:settings(),refresh:settings,task,queue,signal,save,verifyExisting:verifyExisting.has(task)}, agent)
           signal.throwIfAborted()
         } catch (error) {
           task.finished = Date.now()
@@ -130,12 +132,14 @@ export async function executeRun(root, id, {signal = new AbortController().signa
       }
       await sync(settings(),queue,save)
     }
+    await pending
     report()
     return {run:runView(root,run)}
   } catch(error) {
     report?.()
     throw error
   } finally {
+    await pending
     await release()
   }
 }
