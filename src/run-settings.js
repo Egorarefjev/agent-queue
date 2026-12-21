@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { join } from 'node:path'
 import { read, save, prepareSettings } from './store.js'
 
-const editable = ['instructions','planPrompt','buildPrompt','reviewPrompt','model','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','polystrataPort','checks','format','eslintFix','plan','push','setup','preflight']
+const editable = ['instructions','planPrompt','buildPrompt','fixPrompt','reviewPrompt','model','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','polystrataPort','checks','format','eslintFix','plan','push','setup','preflight']
 
 function paths(root,id) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid run ID')

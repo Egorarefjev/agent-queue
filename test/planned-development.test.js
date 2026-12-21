@@ -37,3 +37,10 @@ test('measure successful lookups only until first completed edit in a developer 
   assert.equal(call.firstEditMs,40)
   assert.equal(call.lookupsBeforeEdit,2)
 })
+
+test('handoff adds precise planner lookups even for files named in the plan',()=>{
+  const journal=[{name:'read',file:'src/jobs.js',offset:244,limit:12},{name:'serena_find_symbol',file:'src/jobs.js',symbol:'submitJob'}]
+  const text=handoff({plan:'src/jobs.js',calls:[{role:'plan',success:true,journal}]})
+  assert.match(text,/jobs.js:244 .*12/)
+  assert.match(text,/submitJob/)
+})

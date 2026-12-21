@@ -77,13 +77,17 @@ export function recordJournal(call,entry) {
 
 export function toolJournal(call,part,work,at=Date.now()) {
   const state=part.state??{}, input=state.input??{}
-  const file=projectPath(work,input.filePath??input.path)
+  const file=projectPath(work,input.filePath??input.path??input.relative_path)
   const entry={at,kind:'tool',name:String(part.tool??'unknown').slice(0,80)}
   if(entry.name==='skill') {
     const id=input.id??input.name
     if(typeof id==='string'&&/^[a-zA-Z0-9._-]{1,100}$/.test(id)) entry.skill=diagnostic(id)
     if(state.status==='completed') entry.loaded=true
   } else if(file) entry.file=file
+  if(part.tool==='serena_find_symbol' && file) {
+    const symbol=input.name_path_pattern??input.name_path
+    if(typeof symbol==='string' && /^[a-zA-Z_$][\w$./]{0,119}$/.test(symbol)) entry.symbol=symbol
+  }
   if(part.tool==='read'&&file) {
     for(const key of ['offset','limit']) if(Number.isSafeInteger(input[key])&&input[key]>=0) entry[key]=input[key]
     if(typeof state.output==='string') entry.outputBytes=Buffer.byteLength(state.output)

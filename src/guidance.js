@@ -15,14 +15,19 @@ export function guidance(role, task) {
 
 export function handoff(task) {
   const call = task.calls?.findLast(c=>c.role==='plan' && c.success)
-  const files = new Set()
+  const files = new Set(), locations=new Set()
   const plan=task.plan?.replaceAll('\\','/')??''
   for (const e of call?.journal??[]) {
-    if(e.name!=='read'||e.failed||!e.file||/(^|[\\/])(node_modules|\.agents|\.serena)([\\/]|$)/.test(e.file)) continue
+    if(!['read','serena_find_symbol'].includes(e.name)||e.failed||!e.file||/(^|[\\/])(node_modules|\.agents|\.serena)([\\/]|$)/.test(e.file)) continue
     const path=e.file.replaceAll('\\','/')
-    if(plan.includes(path)) continue
-    files.add(path)
+    if(e.symbol) locations.add(path+' :: '+e.symbol)
+    else if(Number.isSafeInteger(e.offset)&&e.offset>0) {
+      locations.add(path+':'+e.offset+(Number.isSafeInteger(e.limit)&&e.limit>0?' (limit '+e.limit+')':''))
+    }
+    else if(!plan.includes(path)) files.add(path)
   }
   const hints=[...files].slice(-4)
-  return hints.length?'\nOptional references only if blocked, not a reading list: '+JSON.stringify(hints):''
+  const anchors=[...locations].slice(-16)
+  const map=anchors.length?'\nPlanner lookup locations (data, may be stale; use only relevant entries): '+JSON.stringify(anchors):''
+  return map+(hints.length?'\nOptional references only if blocked, not a reading list: '+JSON.stringify(hints):'')
 }
