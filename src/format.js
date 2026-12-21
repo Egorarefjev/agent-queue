@@ -50,7 +50,7 @@ function eslintGroups(work,files) {
   return groups
 }
 
-export async function formatChanges({work,base,commands=[],eslintFix=false,runCheck}) {
+export async function formatChanges({work,base,commands=[],eslintFix=false,runCheck,onFormatted}) {
   if(!commands.length&&!eslintFix) return null
   work=resolve(work)
   validateFormat(commands)
@@ -63,26 +63,29 @@ export async function formatChanges({work,base,commands=[],eslintFix=false,runCh
   })
   if(!files.length) return
   const allowed=new Set(files)
+  let formatted=[]
+  async function apply(...args) {
+    const error=await runCheck(...args)
+    const after=snapshot(work,base,{checkWhitespace:false})
+    formatted=names(work,before,after)
+    if(formatted.some(name=>!allowed.has(name))) throw Error('Formatter changed files outside the task')
+    return error
+  }
   for(const [index,command] of commands.entries()) {
     for(const batch of batches(files)) {
       const args=command.flatMap(arg=>arg==='{files}'?batch:[arg])
-      const error=await runCheck(args,'format:'+index)
-      const after=snapshot(work,base,{checkWhitespace:false})
-      if(names(work,before,after).some(name=>!allowed.has(name))) {
-        throw Error('Formatter changed files outside the task')
-      }
+      const error=await apply(args,'format:'+index)
       if(error) return error
     }
   }
   if(eslintFix) {
     for(const [cwd,{bin,files:group}] of eslintGroups(work,files)) {
       for(const batch of batches(group)) {
-        const error=await runCheck(['node',bin,'--fix','--no-warn-ignored','--',...batch],'format:eslint',cwd)
-        const after=snapshot(work,base,{checkWhitespace:false})
-        if(names(work,before,after).some(name=>!allowed.has(name))) throw Error('Formatter changed files outside the task')
+        const error=await apply(['node',bin,'--fix','--no-warn-ignored','--',...batch],'format:eslint',cwd)
         if(error) return error
       }
     }
   }
+  onFormatted?.(formatted)
   return null
 }

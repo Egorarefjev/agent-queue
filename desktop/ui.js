@@ -459,6 +459,7 @@ function taskJournal(parent,t,key,run) {
       const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
       item(row,'span',[['recovery','review_mode','fork'].includes(e.kind)?e.name:e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
+        ({root:'Корень рабочей копии',external:'Вне рабочей копии',unspecified:'Путь не указан',hidden:'Путь скрыт'})[e.scope],
         e.offset!=null?'со строки '+e.offset:null,e.limit!=null?'до '+e.limit+' строк':null,
         e.outputBytes!=null?number(e.outputBytes)+' Б':null].filter(Boolean).join(' · '))
       if(e.error) {copyError(row,[e.name,e.code===undefined?'':'Exit '+e.code,e.detail??e.error].filter(Boolean).join('\n'));item(row,'pre',errorText(e.error))}

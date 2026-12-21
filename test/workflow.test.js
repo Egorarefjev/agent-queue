@@ -293,7 +293,9 @@ test('review corrections isolate development history and preserve every blocker 
     assert.equal(task.session,null)
     assert.equal(sessionDecision.reason,'review_fix')
     for(const text of ['Original requirements','Shared rules','Fix rules','MAJOR: fix schema.sql','CRITICAL: preserve ownership'])assert.ok(prompt.includes(text))
-    assert.doesNotMatch(prompt,/Developer rules|Full original plan|Implementation summary|Reviewer rules|Implement in place/)
+    assert.doesNotMatch(prompt,/Developer rules|Full original plan|Reviewer rules|Implement in place/)
+    assert.match(prompt,/Previous implementation summary: Implementation summary/)
+    assert.match(prompt,/\+initial/)
     task.session='correction'
     if(roles.length===4)throw Object.assign(Error('retry'),{code:'TRANSIENT'})
     assert.equal(fs.readFileSync(file,'utf8'),'initial')
