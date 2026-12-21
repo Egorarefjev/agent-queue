@@ -1,3 +1,4 @@
+import { correctionContext } from './correction.js'
 import { dependencyIssue } from './dependencies.js'
 import { guidance, handoff } from './guidance.js'
 import { createHash } from 'node:crypto'
@@ -88,6 +89,9 @@ export async function develop(ctx, agent = opencode) {
           'Planning is complete. Switch to implementation. Follow the original task and implement the preceding plan. Reuse earlier tool results. Start with the first change, checking current code where needed. Never run shell or Git.',
           run.buildPrompt,formatNotice,buildInstructions(menu)
         ].filter(Boolean).join('\n')} : undefined
+      if(role==='fix' && reviewIssue && sessionDecision?.fresh) {
+        prompt+='\n'+correctionContext(task,run,reviewIssue,skill.text+prompt)
+      }
       return await agent({...ctx, run, role, prompt, fork, sessionDecision, reviewer, reviewMode, skills:skill.ids, instructions:skill.text})
     } catch(error) {
       signal.throwIfAborted()
@@ -140,7 +144,7 @@ export async function develop(ctx, agent = opencode) {
     const message=!diagnostics.truncated && estimateTokens(context+detail)<=inputBudget(options) ? detail : safe
     return 'Command: '+diagnostic(argv[0],Infinity)+' ('+kind+')\nExit '+code+'\n'+message
   }
-  const format = (settings) => formatChanges({work:task.work,base:task.base,commands:settings.format,eslintFix:settings.eslintFix,runCheck:check})
+  const format = (settings) => formatChanges({work:task.work,base:task.base,commands:settings.format,eslintFix:settings.eslintFix,runCheck:check,onFormatted:files=>{task.formattedFiles=files}})
   const guard=()=>dependencyIssue(task.work,task.base,snapshot(task.work,task.base,{checkWhitespace:false}))
   const rejected=new Map()
   async function verify(verification) {
@@ -275,7 +279,8 @@ export async function develop(ctx, agent = opencode) {
       const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
       const reviewer=refresh()
       if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
-      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+reviewPlan,save,
+      const evidence='Full diff length in characters: '+diff.length+'. Files rewritten by the configured formatter: '+JSON.stringify(task.formattedFiles??[])
+      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+reviewPlan,evidence,save,
         current:()=>verificationKey(reviewer)===verificationKey(refresh()),
         ask:(role,prompt,session,mode)=>ask(role,prompt,reviewer,false,session,mode)})
       if(issue===null) {verifyOnly=true;continue}

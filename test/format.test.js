@@ -137,3 +137,32 @@ test('failed formatter still cannot change unrelated files',async t=>{
     return 'Exit 1'
   }}),/outside the task/)
 })
+
+test('review corrections receive original spacing and actual formatter changes, excluding unrelated patches',async t=>{
+  const {work,base}=fixture(t)
+  const task={work,base,id:'a',prompt:'Update docs',needs:[],results:[],calls:[]}
+  const formatter=[process.execPath,'-e',`const fs=require('node:fs');const file='untouched.js'
+    if(fs.readFileSync(file,'utf8')==='updated\\n')fs.writeFileSync(file,'updated    table\\n')`,'--','{files}']
+  const run={setup:[],checks:[],format:[formatter]}
+  let fixed=false
+  await develop({task,run,queue:{tasks:[task]},save(){},signal:new AbortController().signal},async ({role,prompt})=>{
+    if(role==='build'){
+      fs.writeFileSync(join(work,'untouched.js'),'updated\n')
+      fs.writeFileSync(join(work,'extra.js'),'unrelated content\n')
+      return 'Updated documentation'
+    }
+    if(role==='review'){
+      if(fixed) return 'APPROVE'
+      assert.match(prompt,/configured formatter: \["untouched.js"\]/)
+      return 'Checked extra.js\nMAJOR: untouched.js formatting\nCHANGES_REQUIRED'
+    }
+    assert.equal(role,'fix')
+    assert.match(prompt,/-unchanged\n\+updated    table/)
+    assert.match(prompt,/extra.js/)
+    assert.doesNotMatch(prompt,/unrelated content/)
+    fs.writeFileSync(join(work,'untouched.js'),'updated table\n')
+    fixed=true
+    return 'Fixed'
+  })
+  assert.ok(fixed)
+})

@@ -253,7 +253,12 @@ queue names and task headings. Resuming a run preserves its saved branch.
 
 Review corrections start in a dedicated developer session on the existing
 worktree. They retain the original requirements, profile constraints and
-required findings. The full plan stays available to the reviewer. After edits,
+required findings. Within the input budget, QAgent includes changed paths,
+the current patch for files cited by the reviewer and the developer summary.
+The runner reads the patch from Git, so the agent needs no shell or external
+directory access. The review receives the measured full diff length and files
+changed by the latest formatting pass. Explicit task constraints still apply.
+The full plan stays available to the reviewer. After edits,
 the runner verifies the new tree and requests review again. Check failures
 continue through the normal diagnostic workflow.
 

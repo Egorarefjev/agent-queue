@@ -78,3 +78,11 @@ test('read telemetry stores requested range and byte count without file content'
   toolJournal(call,{tool:'read',state:{input:{filePath:'a.js',offset:20,limit:10},output:'тест'}},process.cwd(),1)
   assert.deepEqual(call.journal[0],{at:1,kind:'tool',name:'read',file:'a.js',offset:20,limit:10,outputBytes:8})
 })
+
+test('search scope distinguishes root, missing and external paths without storing private paths',()=>{
+  const call={}
+  for(const path of ['.',undefined,'../private','.env']) toolJournal(call,{tool:'glob',state:{input:{path}}},process.cwd())
+  toolJournal(call,{tool:'read',state:{status:'error',error:'Permission denied: external_directory /private'}},process.cwd())
+  assert.deepEqual(call.journal.map(e=>e.scope),['root','unspecified','external','hidden','external'])
+  assert.doesNotMatch(JSON.stringify(call),/private|\.env/)
+})
