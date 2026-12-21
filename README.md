@@ -25,6 +25,8 @@ The desktop interface is currently in Russian. The CLI has no package dependenci
 4. Select **Связать очереди последовательно** to chain queues. Otherwise each starts from the selected branch. Push is off by default. When enabled the runner pushes each verified commit only to its own new `queue/*` branch on origin. In history, use **Отправить ветку (push)** to publish a queue’s verified commits manually without restarting agents. No force push, automatic PR, merge or release.
 5. Click **Запустить выбранные**. During a run you can edit the next draft. The current run keeps a separate snapshot. When planning is enabled, the complete focused plan is saved in the run report and passed to the developer in a new session.
 
+OpenCode v2 automatically forks a just-completed planning session for the first development step. The developer inherits the task, plan and earlier reads, then receives the developer instructions and check menu. Review remains independent. History shows the source session and first-step cache counters. Reusing the conversation does not guarantee a cache hit. Older clients, interrupted tasks and incompatible settings use the existing workflow. If the planning session is missing or exceeds the context window, the runner retries once with the full task and plan in a fresh session.
+
 ## CLI
 
 Save a private configuration outside the checkout. Replace the repository path, branch, model and check commands with your own.

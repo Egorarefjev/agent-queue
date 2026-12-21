@@ -47,7 +47,7 @@ function providerError(message) {
   return error
 }
 
-export async function opencode({run, task, role, prompt, signal, save, sessionDecision, reviewer, reviewMode, skills, instructions, background}, command) {
+export async function opencode({run, task, role, prompt, fork, signal, save, sessionDecision, reviewer, reviewMode, skills, instructions, background}, command) {
   command ??= await opencodeCommand([run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode'],task.work,signal)
   const write = role === 'build' || role === 'fix'
   const session = write ? task.session : role==='review' ? reviewer : null
@@ -55,7 +55,15 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
     !task.calls.some(c=>c.role==='review' && c.session===reviewer && c.success && c.model===run.model))) throw Error('Invalid reviewer session')
   const args = [...command, 'run', '--format', 'json', '--model', run.model,
     '--agent', write ? 'build' : 'plan']
+  const parent=task.calls.at(-1)
+  const inherit=fork && command.includes('--standalone') && role==='build' && !session &&
+    parent?.role==='plan' && parent.success && parent.model===run.model &&
+    parent.session===fork.session && /^ses_[A-Za-z0-9_-]{1,128}$/.test(fork.session)
   if (session) args.push('--session', session)
+  else if(inherit) {
+    args.push('--session',fork.session,'--fork')
+    prompt=fork.prompt
+  }
   // Use stdin for the task text so long prompts never become shell arguments.
   const permission = {
     '*':'deny', read:{'*':'allow','*.env':'deny','*.env.*':'deny','*.key':'deny','*.pem':'deny'},
@@ -78,6 +86,10 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
   const call = {role, skills, incremental:reviewMode?.focused??!!reviewer, serena:!!mcp.serena, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
   if (sessionDecision) call.sessionDecision = sessionDecision
   if(reviewMode) recordJournal(call,{kind:'review_mode',at:call.started,name:reviewMode.name})
+  if(inherit) {
+    call.forkedFrom=fork.session
+    recordJournal(call,{kind:'fork',at:call.started,name:'Создаём отдельную сессию разработки из истории планировщика (Fork)'})
+  }
   task.calls.push(call)
   let lastSavedAt = 0
   function persist() { lastSavedAt = Date.now(); save() }
@@ -194,6 +206,11 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
       const output=stderr.full()
       const message=error instanceof SyntaxError?'Invalid event data':diagnostic(error.message,Infinity)
       recordJournal(call,{at:Date.now(),kind:'error',error:output&&output!==message?message+'\n'+output:message})
+    }
+    if(inherit && !signal?.aborted && (['SESSION_MISSING','CONTEXT_OVERFLOW'].includes(error.code) ||
+        (!call.session && /--fork|session.*(?:not found|does not exist)/i.test(stderr.full())))) {
+      recordJournal(call,{kind:'recovery',at:Date.now(),name:'История планирования недоступна или не помещается. Продолжаем с текстом задачи и плана'})
+      throw Object.assign(Error(error.message,{cause:error}),{code:'FORK_UNAVAILABLE'})
     }
     throw error
   } finally {

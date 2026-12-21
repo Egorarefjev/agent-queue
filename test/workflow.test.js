@@ -305,3 +305,36 @@ test('review corrections isolate development history and preserve every blocker 
   assert.equal(task.summary,'Implementation summary\nFixed constraint')
   assert.equal(task.results.length,2)
 })
+
+test('only the first build inherits planning and a failed fork retries with the full task and plan',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-fork-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'ORIGINAL_TASK',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+  const run={model:'mock',planPrompt:'PLAN_ONLY',buildPrompt:'BUILD_ONLY',plan:true,setup:[],checks:[[process.execPath,'--version']]}
+  const roles=[]
+  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,fork})=>{
+    roles.push(role)
+    if(role==='plan'){
+      task.calls.push({role,model:run.model,session:'ses_plan',success:true})
+      return 'SAVED_PLAN'
+    }
+    if(roles.length===2){
+      assert.equal(fork.session,'ses_plan')
+      assert.match(fork.prompt,/BUILD_ONLY/)
+      assert.match(fork.prompt,/--version/)
+      assert.doesNotMatch(fork.prompt,/ORIGINAL_TASK|SAVED_PLAN|PLAN_ONLY/)
+      throw Object.assign(Error('Missing session'),{code:'FORK_UNAVAILABLE'})
+    }
+    assert.equal(fork,undefined)
+    assert.match(prompt,/ORIGINAL_TASK/)
+    assert.match(prompt,/SAVED_PLAN/)
+    if(role==='review') return 'APPROVE'
+    fs.writeFileSync(join(work,'change.js'),'// implemented\n')
+    return 'Done'
+  })
+  assert.deepEqual(roles,['plan','build','build','review'])
+})
