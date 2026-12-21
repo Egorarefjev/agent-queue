@@ -77,6 +77,7 @@ async function smoke() {
       changeField('instructions','Shared guidance')
       changeField('planPrompt','Plan guidance')
       changeField('buildPrompt','Build guidance')
+      changeField('fixPrompt','Fix guidance')
       changeField('reviewPrompt','Review guidance')
       changeField('model','different/model')
       changeField('repo',byId('repo').value+'/agent')
@@ -116,7 +117,7 @@ async function smoke() {
       assignment.value='Agent';assignment.dispatchEvent(new Event('change'))
       if(byId('profile-select').value!=='Agent'||byId('model').value!=='different/model'||selected().queues[0].settings.model!=='different/model') throw Error('Assigned profile not displayed or applied')
       const settings=selected().queues[0].settings
-      if(settings.instructions!=='Shared guidance'||settings.planPrompt!=='Plan guidance'||settings.buildPrompt!=='Build guidance'||settings.reviewPrompt!=='Review guidance') throw Error('Missing profile prompts')
+      if(settings.instructions!=='Shared guidance'||settings.planPrompt!=='Plan guidance'||settings.fixPrompt!=='Fix guidance'||settings.buildPrompt!=='Build guidance'||settings.reviewPrompt!=='Review guidance') throw Error('Missing profile prompts')
       assignment.value='Kladit';assignment.dispatchEvent(new Event('change'))
       if(byId('profile-select').value!=='Kladit'||byId('model').value!=='test/model') throw Error('Assignment did not display settings')
       switchTo('Agent')
@@ -196,7 +197,7 @@ async function smoke() {
       await wait(()=>!settingsDialog.open)
       const updated=(await window.queue.call('history')).find(r=>r.id==='12345678-1234-1234-1234-123456789abc')
       const saved=updated.queues[0].settings
-      if(saved.instructions!=='Shared guidance'||saved.planPrompt!=='Plan guidance'||saved.buildPrompt!=='Build guidance'||saved.reviewPrompt!=='Custom review'||saved.model!=='test/model') throw Error('Run prompts not isolated')
+      if(saved.instructions!=='Shared guidance'||saved.planPrompt!=='Plan guidance'||saved.fixPrompt!=='Fix guidance'||saved.buildPrompt!=='Build guidance'||saved.reviewPrompt!=='Custom review'||saved.model!=='test/model') throw Error('Run prompts not isolated')
       if(updated.queues[0].settings.maxFixAttempts!==5||updated.queues[0].tasks[0].state!=='completed')throw Error('Settings edit lost progress')
     })()
   `)

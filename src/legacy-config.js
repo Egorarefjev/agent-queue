@@ -21,7 +21,7 @@ export function importLegacyConfig(value) {
   for (const key of ['maxFixAttempts','contextLimit','fixContextThreshold','idleTimeout','agentTimeout','commandTimeout']) {
     if (Number.isSafeInteger(value[key]) || typeof value[key]==='string') result[key]=String(value[key])
   }
-  for (const key of ['instructions','planPrompt','buildPrompt','reviewPrompt']) {
+  for (const key of ['instructions','planPrompt','buildPrompt','fixPrompt','reviewPrompt']) {
     if(typeof value[key]==='string') result[key]=value[key]
   }
   if (typeof value.plan === 'boolean') result.plan = value.plan

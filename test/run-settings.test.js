@@ -37,7 +37,7 @@ test('run settings persist separately from stale progress, validate changes and 
   assert.equal(view.queues[0].tasks[0].commit,'abc')
   updateRunSettings(root,run.id,0,{maxFixAttempts:6})
   assert.equal(runView(root,read(file)).queues[0].settings.model,'new/model')
-  const prompts={instructions:'Global',planPrompt:'Plan',buildPrompt:'Build',reviewPrompt:'Review'}
+  const prompts={instructions:'Global',planPrompt:'Plan',buildPrompt:'Build',fixPrompt:'Fix',reviewPrompt:'Review'}
   updateRunSettings(root,run.id,0,prompts)
   const restored=runView(root,read(file))
   for(const [key,value] of Object.entries(prompts)) {

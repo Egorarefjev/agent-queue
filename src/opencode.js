@@ -47,7 +47,7 @@ function providerError(message) {
   return error
 }
 
-export async function opencode({run, task, role, prompt, signal, save, sessionDecision, reviewer, skills, instructions, background}, command) {
+export async function opencode({run, task, role, prompt, signal, save, sessionDecision, reviewer, reviewMode, skills, instructions, background}, command) {
   command ??= await opencodeCommand([run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode'],task.work,signal)
   const write = role === 'build' || role === 'fix'
   const session = write ? task.session : role==='review' ? reviewer : null
@@ -75,8 +75,9 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
   const config = run.opencodeConfig || process.env.OPENCODE_CONFIG
   if (config) env.OPENCODE_CONFIG = config
   if (run.opencodeData) env.XDG_DATA_HOME = run.opencodeData
-  const call = {role, skills, incremental:!!reviewer, serena:!!mcp.serena, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
+  const call = {role, skills, incremental:reviewMode?.focused??!!reviewer, serena:!!mcp.serena, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
   if (sessionDecision) call.sessionDecision = sessionDecision
+  if(reviewMode) recordJournal(call,{kind:'review_mode',at:call.started,name:reviewMode.name})
   task.calls.push(call)
   let lastSavedAt = 0
   function persist() { lastSavedAt = Date.now(); save() }

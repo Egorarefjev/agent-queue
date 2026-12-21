@@ -23,7 +23,7 @@ export async function develop(ctx, agent = opencode) {
     startPhase(task,name)
     save()
   }
-  async function ask(role, prompt, settings=refresh(), recovered=false, reviewer) {
+  async function ask(role, prompt, settings=refresh(), recovered=false, reviewer, reviewMode) {
     const request=prompt
     run = settings
     const previous = task.calls?.findLast(c=>c.session===task.session && c.model)
@@ -31,10 +31,11 @@ export async function develop(ctx, agent = opencode) {
     let sessionDecision
     if(role==='build'||role==='fix') {
       const guidance=[run.instructions??'',run.buildPrompt??'']
+      if(run.fixPrompt) guidance.push(run.fixPrompt)
       const key=createHash('sha256').update(JSON.stringify(guidance)).digest('hex')
       // Older sessions have no fingerprint. Treat explicit clearing as a change too.
       const changed=task.guidanceKey ? task.guidanceKey!==key :
-        guidance.some(Boolean)||run.instructions===null||run.buildPrompt===null
+        guidance.some(Boolean)||run.instructions===null||run.buildPrompt===null||run.fixPrompt===null
       if(modelChanged) sessionDecision={fresh:true,reason:'model_changed'}
       else if(task.session&&changed) sessionDecision={fresh:true,reason:'instructions_changed'}
       else if(role==='fix') sessionDecision=fixDecision(run,task)
@@ -58,9 +59,9 @@ export async function develop(ctx, agent = opencode) {
       // Keep the worktree and checks; only the conversation is replaced.
       task.session = null
       const changed = git(task.work,'status','--short','--untracked-files=all')
-      const backgroundPlan=task.plan?.trim() ? '\nOriginal plan (background only, check assumptions against the failure):\n'+task.plan : ''
+      const backgroundPlan=(recovered||!task.implementationReady) && task.plan?.trim() ? '\nOriginal plan (background only, check assumptions against the failure):\n'+task.plan : ''
       prompt = brief + backgroundPlan + formatNotice + '\nContinue the existing implementation in this working copy. Do not start over. ' +
-        'Inspect the changed files before editing. Do not weaken tests.\nChanged files:\n' + changed +
+        'Start at the failing location. Inspect other changes only as needed. Do not weaken tests.\nChanged files:\n' + changed +
         '\nPrevious implementation summary:\n' + (task.summary || 'Not yet available') +
         '\nCurrent diagnostic or requested next step:\n' + prompt +
         '\nTo request a check reply only CHECK <index>. ' + JSON.stringify(menu) + '. Otherwise summarize your changes.'
@@ -68,7 +69,7 @@ export async function develop(ctx, agent = opencode) {
     if(role==='build' && sessionDecision?.fresh) task.session=null
     // Continuing fixes already have the instructions in the build session.
     if(role!=='review'&&(role!=='fix'||!task.session)) {
-      const specific=role==='plan'?run.planPrompt:run.buildPrompt
+      const specific=role==='plan'?run.planPrompt:role==='fix'?run.fixPrompt:run.buildPrompt
       const guidance=[run.instructions,specific].filter(Boolean)
       if(guidance.length) prompt=[...guidance,prompt].join('\n\n')
     }
@@ -76,7 +77,8 @@ export async function develop(ctx, agent = opencode) {
     const resuming=!!task.session && (role==='build'||role==='fix')
     try {
       const skill=guidance(role,task)
-      return await agent({...ctx, run, role, prompt, sessionDecision, reviewer, skills:skill.ids, instructions:skill.text})
+      if(role==='fix' && task.session && run.fixPrompt) prompt=run.fixPrompt+'\n'+prompt
+      return await agent({...ctx, run, role, prompt, sessionDecision, reviewer, reviewMode, skills:skill.ids, instructions:skill.text})
     } catch(error) {
       signal.throwIfAborted()
       const lostSession=resuming&&['CONTEXT_OVERFLOW','SESSION_MISSING'].includes(error.code)
@@ -105,7 +107,7 @@ export async function develop(ctx, agent = opencode) {
         const hint=loop?'The previous session repeated tools without new results. Use the existing evidence, change approach and finish the requested stage. Do not repeat broad searches.\n':''
         const status=(idle||oom||loop)&&role==='build'?git(task.work,'status','--short','--untracked-files=all'):''
         const continuation=role==='build'?'Continue interrupted work. Inspect existing files before editing.\n':''
-        return ask(role,continuation+hint+(status?'Changed files (data):\n'+status+'\n':'')+request,settings,true)
+        return ask(role,continuation+hint+(status?'Changed files (data):\n'+status+'\n':'')+request,settings,true,undefined,reviewMode)
       }
       throw error
     }
@@ -124,7 +126,7 @@ export async function develop(ctx, agent = opencode) {
     task.results.push({kind, code, started, finished, ms:finished-started, command:diagnostic(argv.slice(0,3).join(' '),300), ...(code===0?{}:{diagnostic:safe,detail})})
     save()
     if(code===0) return null
-    const context=[brief,task.plan,task.summary,options.instructions,options.buildPrompt].join('\n')
+    const context=[brief,task.plan,task.summary,options.instructions,options.fixPrompt].join('\n')
     const message=!diagnostics.truncated && estimateTokens(context+detail)<=inputBudget(options) ? detail : safe
     return 'Command: '+diagnostic(argv[0],Infinity)+' ('+kind+')\nExit '+code+'\n'+message
   }
@@ -215,7 +217,7 @@ export async function develop(ctx, agent = opencode) {
       while (/^CHECK \d+$/.test(answer)) {
         const index = Number(answer.slice(6))
         if (!run.checks[index]) throw Error('Invalid check request')
-        const request=JSON.stringify([run.checks[index],run.instructions,run.buildPrompt,snapshot(task.work,task.base,{checkWhitespace:false})])
+        const request=JSON.stringify([run.checks[index],run.instructions,run.fixPrompt,snapshot(task.work,task.base,{checkWhitespace:false})])
         if(syntaxChecks.has(request)) {
           if(requests.has('reused:'+request)) throw Error('Repeated check request without progress')
           requests.add('reused:'+request)
@@ -235,7 +237,7 @@ export async function develop(ctx, agent = opencode) {
           /^[a-zA-Z0-9_][a-zA-Z0-9_./-]*\.[cm]?js$/.test(cmd[2]) && !cmd[2].includes('..')) {
           const checked=snapshot(task.work,task.base,{checkWhitespace:false})
           if(git(task.work,'ls-tree',checked,'--',cmd[2]).startsWith('100'))
-            syntaxChecks.add(JSON.stringify([cmd,run.instructions,run.buildPrompt,checked]))
+            syntaxChecks.add(JSON.stringify([cmd,run.instructions,run.fixPrompt,checked]))
         }
         answer = await ask('fix', (failure || 'Check passed') + '\nContinue the same task.')
       }
@@ -259,7 +261,7 @@ export async function develop(ctx, agent = opencode) {
       if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
       issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+reviewPlan,save,
         current:()=>verificationKey(reviewer)===verificationKey(refresh()),
-        ask:(role,prompt,session)=>ask(role,prompt,reviewer,false,session)})
+        ask:(role,prompt,session,mode)=>ask(role,prompt,reviewer,false,session,mode)})
       if(issue===null) {verifyOnly=true;continue}
       if(!issue && verificationKey(verification)===verificationKey(refresh())) {
         delete task.pendingReview

@@ -34,7 +34,7 @@ export function prepareSettings(config) {
     throw Error('Provide at least one check as an argument array')
   }
   const prompts = {}
-  for(const key of ['instructions','planPrompt','buildPrompt','reviewPrompt']) {
+  for(const key of ['instructions','planPrompt','buildPrompt','fixPrompt','reviewPrompt']) {
     if(config[key]==null) continue
     if(typeof config[key]!=='string') throw Error('Invalid prompt: '+key)
     if(config[key].trim()) prompts[key]=config[key].trim()
