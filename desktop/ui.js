@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
-const promptFields=['instructions','planPrompt','buildPrompt','reviewPrompt']
+const promptFields=['instructions','planPrompt','buildPrompt','fixPrompt','reviewPrompt']
 const fields = [...promptFields,'repo','base','workDirectory','model','opencodeExecutable','opencodeConfig','opencodeData','contextLimit','fixContextThreshold','maxFixAttempts','idleTimeout','commandTimeout','agentTimeout','polystrataPort','preflight','eslintFix','setup','format','checks','plan','push']
 let queues = [], busy = false, loaded = false, saveVersion = 0, currentView = 'editor'
 let latestRun, profiles=[], editingProfile='', draftDefaults, savingProfile=false
@@ -125,7 +125,7 @@ function refreshValidation() {
   const count = queues.filter(q=>q.selected).reduce((n,q)=>n+q.tasks.length,0)
   $('queue-count').textContent = 'Выбрано задач: ' + count
   const countPrompts=promptFields.filter(key=>$(key).value.trim()).length
-  $('prompt-summary').textContent='Инструкции для модели'+(countPrompts?' · '+countPrompts+' из 4':'')
+  $('prompt-summary').textContent='Инструкции для модели'+(countPrompts?' · '+countPrompts+' из '+promptFields.length:'')
   const checksMissing = !$('checks').value.trim()
   $('checks-hint').textContent = checksMissing ? 'Добавьте команду проверки перед запуском.' : 'Одна команда или JSON-массив аргументов на строку.'
   $('checks-hint').classList.toggle('error-text',checksMissing)
@@ -413,6 +413,8 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   item(head,'strong',phaseLabel(c.role)+' №'+ordinal)
   if(c.skills?.length) item(box,'small','Навыки QAgent · '+c.skills.join(', '))
   if(c.incremental) item(box,'small','Повторное ревью изменений')
+  if(c.firstEditMs!=null) item(box,'small','До первой операции редактирования · '+duration(c.firstEditMs)+' · поисков и чтений · '+(c.lookupsBeforeEdit??0))
+  else if(c.lookupsBeforeEdit) item(box,'small','Поисков и чтений без редактирования · '+c.lookupsBeforeEdit)
   if(c.repeats) item(box,'small','Повторные запросы чтения и поиска · '+c.repeats)
   if(c.serena!==undefined) item(box,'small',c.serena?'Serena обнаружена':'Поиск по файлам')
   clock(head,()=>duration((active?Date.now():callEnd(c))-(c.started??NaN)))
@@ -447,7 +449,7 @@ function taskJournal(parent,t,key,run) {
     for(const e of shown) {
       const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
-      item(row,'span',[e.kind==='recovery'?e.name:e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
+      item(row,'span',[['recovery','review_mode'].includes(e.kind)?e.name:e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
         e.offset!=null?'со строки '+e.offset:null,e.limit!=null?'до '+e.limit+' строк':null,
         e.outputBytes!=null?number(e.outputBytes)+' Б':null].filter(Boolean).join(' · '))
       if(e.error) {copyError(row,[e.name,e.code===undefined?'':'Exit '+e.code,e.detail??e.error].filter(Boolean).join('\n'));item(row,'pre',errorText(e.error))}
@@ -669,7 +671,7 @@ function editRunSettings(run,index) {
   item(prompts,'p','Только для этой очереди. Сохранённый план останется в силе.').className='hint'
   const profile=profiles.find(p=>p.name===q.profile)
   if(profile) button(prompts,'Загрузить инструкции из «'+profile.name+'»',()=>{
-    if(promptFields.some(key=>controls[key].read()!==controls[key].initial)&&!confirm('Заменить изменения в четырёх полях инструкциями профиля?')) return
+    if(promptFields.some(key=>controls[key].read()!==controls[key].initial)&&!confirm('Заменить текущие инструкции настройками профиля?')) return
     for(const key of promptFields) controls[key].input.value=profile.settings[key]??''
   })
   for(const key of [...promptFields,...liveFields]) {

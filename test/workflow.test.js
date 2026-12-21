@@ -21,17 +21,21 @@ test('the full plan is saved and passed to the developer without truncation', as
   let savedPlan = false
   await develop({run,task,queue,signal:new AbortController().signal,save(){
     if (task.phase === 'plan' && task.plan === completePlan) savedPlan = true
-  }},async ({role,prompt})=>{
+  }},async ({role,prompt,skills})=>{
     assert.ok(prompt.includes('COMMON')&&prompt.includes(task.prompt))
     for(const key of ['plan','build','review']) assert.equal(prompt.includes(key.toUpperCase()+'_ONLY'),role===key)
     roles.push(role)
     if (role==='plan') {assert.match(prompt,/entire implementation plan in English/);return completePlan}
     if (role==='build') {
       assert.ok(savedPlan)
+      assert.ok(skills.includes('planned-implementation'))
+      assert.doesNotMatch(prompt,/verify it against the current code/)
       assert.ok(prompt.includes(completePlan))
       fs.writeFileSync(join(work,'change.js'),'// implemented\n')
       return 'Done'
     }
+    assert.ok(skills.includes('review'))
+    assert.match(prompt,/verify it against the current code/)
     return 'APPROVE'
   })
   assert.deepEqual(roles,['plan','build','review'])
@@ -46,7 +50,7 @@ test('a high-context fix starts fresh with task, plan, worktree status and faile
   git(work,'config','user.email','test@example.org')
   git(work,'commit','--allow-empty','-m','base')
   const task={work,id:'a',prompt:'Original task constraint',plan:'Original plan constraint',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
-  const run={buildPrompt:"Developer rules",plan:true,contextLimit:1000,fixContextThreshold:70,setup:[],checks:[[process.execPath,'-e','if(require("node:fs").readFileSync("result.txt","utf8")!=="good"){console.error("specific failure");process.exit(1)}']]}
+  const run={buildPrompt:"Developer rules",fixPrompt:"Fix rules",plan:true,contextLimit:1000,fixContextThreshold:70,setup:[],checks:[[process.execPath,'-e','if(require("node:fs").readFileSync("result.txt","utf8")!=="good"){console.error("specific failure");process.exit(1)}']]}
   const roles=[]
   await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,sessionDecision})=>{
     roles.push(role)
@@ -59,7 +63,8 @@ test('a high-context fix starts fresh with task, plan, worktree status and faile
     if(role==='fix'){
       assert.equal(task.session,null)
       assert.equal(sessionDecision.fresh,true)
-      for(const part of ['Developer rules','Original task constraint','Original plan constraint','result.txt','Previous build summary','specific failure','CHECK <index>']) assert.ok(prompt.includes(part),part)
+      assert.doesNotMatch(prompt,/Developer rules|Original plan constraint/)
+      for(const part of ['Fix rules','Original task constraint','result.txt','Previous build summary','specific failure','CHECK <index>']) assert.ok(prompt.includes(part),part)
       assert.equal(fs.readFileSync(join(work,'result.txt'),'utf8'),'bad')
       task.session='new'
       fs.writeFileSync(join(work,'result.txt'),'good')
@@ -93,14 +98,14 @@ test('requested check fix below the threshold reuses the developer session',asyn
       if(roles.length===3) {
         assert.equal(task.session,null)
         assert.equal(sessionDecision.reason,'instructions_changed')
-        assert.match(prompt,/Updated developer instructions/)
+        assert.match(prompt,/Updated fix instructions/)
         assert.match(prompt,/Original task/)
         return 'Done'
       }
       assert.equal(task.session,'original')
       assert.equal(sessionDecision.fresh,false)
       assert.equal(prompt,'Check passed\nContinue the same task.')
-      run.buildPrompt='Updated developer instructions'
+      run.fixPrompt='Updated fix instructions'
       return 'CHECK 0'
     }
     return 'APPROVE'
@@ -269,7 +274,7 @@ test('review corrections isolate development history and preserve every blocker 
   git(work,'config','user.email','test@example.org')
   git(work,'commit','--allow-empty','-m','base')
   const task={work,id:'a',prompt:'Original requirements',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
-  const run={plan:true,setup:[],checks:[[process.execPath,'-e','process.exit(0)']],instructions:'Shared rules',buildPrompt:'Developer rules',reviewPrompt:'Reviewer rules'}
+  const run={plan:true,setup:[],checks:[[process.execPath,'-e','process.exit(0)']],instructions:'Shared rules',buildPrompt:'Developer rules',fixPrompt:'Fix rules',reviewPrompt:'Reviewer rules'}
   const roles=[]
   const file=join(work,'schema.sql')
   await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,sessionDecision})=>{
@@ -287,8 +292,8 @@ test('review corrections isolate development history and preserve every blocker 
     }
     assert.equal(task.session,null)
     assert.equal(sessionDecision.reason,'review_fix')
-    for(const text of ['Original requirements','Shared rules','Developer rules','MAJOR: fix schema.sql','CRITICAL: preserve ownership'])assert.ok(prompt.includes(text))
-    assert.doesNotMatch(prompt,/Full original plan|Implementation summary|Reviewer rules|Implement in place/)
+    for(const text of ['Original requirements','Shared rules','Fix rules','MAJOR: fix schema.sql','CRITICAL: preserve ownership'])assert.ok(prompt.includes(text))
+    assert.doesNotMatch(prompt,/Developer rules|Full original plan|Implementation summary|Reviewer rules|Implement in place/)
     task.session='correction'
     if(roles.length===4)throw Object.assign(Error('retry'),{code:'TRANSIENT'})
     assert.equal(fs.readFileSync(file,'utf8'),'initial')

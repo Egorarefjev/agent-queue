@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { git } from '../src/git.js'
 import { reviewTask } from '../src/recheck.js'
 
-function fixture(t) {
+function fixture(t,file='internal.js') {
   const work=fs.mkdtempSync(join(tmpdir(),'queue-recheck-'))
   t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
   git(work,'init','-b','dev')
@@ -15,17 +15,18 @@ function fixture(t) {
   git(work,'commit','--allow-empty','-m','base')
   const task={base:git(work,'rev-parse','HEAD'),work}
   const run={model:'mock',contextLimit:262144}
-  const prompts=[]
+  const prompts=[],modes=[]
+  fs.mkdirSync(join(work,"migrations"))
   const code=Array.from({length:80},(_,i)=>'const item'+i+' = '+i).join('\n')
   async function review(line,...answers) {
-    fs.writeFileSync(join(work,'internal.js'),code+'\n'+line+'\n')
+    fs.writeFileSync(join(work,file),code+'\n'+line+'\n')
     git(work,'add','-A')
     const tree=git(work,'write-tree')
     const diff=git(work,'diff',task.base,tree)
     return reviewTask({run,task,tree,diff,brief:'Task with plan',requirements:'Task',save(){},current:()=>true,
-      ask:async(role,prompt)=>{assert.equal(role,'review');prompts.push(prompt);return answers.shift()}})
+      ask:async(role,prompt,session,mode)=>{modes.push(mode);assert.equal(role,'review');prompts.push(prompt);return answers.shift()}})
   }
-  return {review,task,run,prompts,work}
+  return {review,task,run,prompts,work,modes}
 }
 
 test('rechecks keep the original blockers and cumulative delta until approval',async t=>{
@@ -48,7 +49,7 @@ test('rechecks keep the original blockers and cumulative delta until approval',a
 
 for(const reason of ['contract','new file','model','missing tree','escalation','ambiguous']){
   test('full review on '+reason,async t=>{
-    const {review,task,run,prompts,work}=fixture(t)
+    const {review,task,run,prompts,work,modes}=fixture(t)
     await review('bad','MAJOR: defect\nCHANGES_REQUIRED')
     if(reason==='model') run.model='other'
     if(reason==='new file')fs.writeFileSync(join(work,'new.js'),'new')
@@ -60,3 +61,20 @@ for(const reason of ['contract','new file','model','missing tree','escalation','
     assert.equal(task.reviews.at(-1).previousTree,undefined)
   })
 }
+
+test('requested owner key on a new migration gets focused review; other SQL escalates',async t=>{
+  const {review,modes}=fixture(t,'migrations/022.sql')
+  await review('id uuid PRIMARY KEY','MAJOR: add UNIQUE (user_id, id)\nCHANGES_REQUIRED')
+  await review('id uuid PRIMARY KEY,\n  UNIQUE (user_id, id)','MAJOR: remaining\nCHANGES_REQUIRED')
+  await review('id uuid PRIMARY KEY,\n  UNIQUE (user_id, id)\nDROP TABLE jobs','APPROVE')
+  assert.deepEqual(modes.map(m=>m.focused),[false,true,false])
+  assert.match(modes[2].name,/SQL/)
+})
+
+test('a cited local route fix is focused but an access check is fully reviewed',async t=>{
+  const {review,modes}=fixture(t,'routes.js')
+  await review('const page = limit','MAJOR: routes.js fix limit\nCHANGES_REQUIRED')
+  await review('const page = limit + 1','MAJOR: routes.js check owner\nCHANGES_REQUIRED')
+  await review('const page = owner ? limit : 0','APPROVE')
+  assert.deepEqual(modes.map(m=>m.focused),[false,true,false])
+})

@@ -8,6 +8,8 @@ Run development tasks in dependency order with OpenCode. Save several queues, se
 
 Install Node.js 24, Git with a configured commit identity and the native OpenCode CLI. Configure your provider in OpenCode first. Verify that your model appears in `opencode models`. Use an executable on PATH or set `AGENT_QUEUE_OPENCODE` to its absolute path. On Windows, an explicit OpenCode .cmd or .bat launcher is supported if its path and arguments contain no spaces or shell-special characters. Use a native executable for paths with spaces.
 
+OpenCode 1.x and 2.x use the same queue UI. QAgent detects the executable version and uses an isolated server for 2.x. To try 2.6.6 without replacing 1.x, install the official `@opencode/cli@2.6.6` package under a separate npm prefix and select its executable in a duplicate profile. Keep the existing provider configuration (V1 syntax is supported), choose a separate OpenCode data directory, and start with a small new queue. Do not switch binaries or reuse another version's session database during an active run. Restart Agent Queue after changing an installed executable in place. V2 has different compaction behavior and does not provide built-in LSP; separate MCP integrations remain available.
+
 From the Agent Queue checkout on Windows or Linux, install the optional desktop shell and start it.
 
 ```sh
@@ -57,7 +59,7 @@ The queue number starts at 1. Run `npm test` to exercise the scheduler, mock age
 
 ## What happens during a run
 
-One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. The reviewer receives the whole diff when the estimated prompt fits. Multipart reviews require approval of every part and a final cross-component review. Fixes reuse the developer session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retries reuse saved work and validate the Git tree before reusing completed checks or reviews. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
+One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. The reviewer receives the whole diff when the estimated prompt fits. Multipart reviews require approval of every part and a final cross-component review. Check failures can reuse the developer session. Review corrections start in a dedicated session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retries reuse saved work and validate the Git tree before reusing completed checks or reviews. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
 
 Use **Отложить текущую** to defer a task and continue independent work. Dependents wait until a successful retry. Pause stops the current worker. Choose **История** and **Продолжить запуск** after a pause or interruption. Use **Повторить** for failed or deferred tasks. After a hard crash, ensure no orphaned worker is still writing before resuming.
 
@@ -115,12 +117,12 @@ QAgent сначала отправляет весь diff. При явной ош
 Для нового запуска задайте размер контекста в токенах (например, 262144 для
 256K). При пустом поле используется лимит выбранной модели в указанном
 opencode.json, если это обычный JSON и лимит найден. Порог новой сессии
-настраивается (по умолчанию 70%, 0 отключает адаптацию). На этапе fix
+настраивается (по умолчанию 70%, 0 отключает адаптацию). При исправлении ошибок проверок
 сравнивается общее число токенов последнего завершённого шага текущей
 сессии разработки с заданным лимитом. Это оценка, а не измерение KV-кэша.
 Если финальный шаг не получен или счётчик недостоверен, сессия сохраняется.
-При достижении порога новая сессия получает исходную задачу, план, список
-изменённых файлов, предыдущую сводку и диагностику. Рабочая копия и бюджет
+При достижении порога вне исправлений ревью новая сессия получает задачу, список
+изменённых файлов, предыдущую сводку и диагностику. План передаётся при восстановлении или незавершённой разработке. Рабочая копия и бюджет
 попыток не сбрасываются. План и ревью по-прежнему независимы.
 
 ### Журнал, сжатия и профили
@@ -195,18 +197,19 @@ Optional `eslintFix: true` runs the locally installed ESLint with `--fix` on cha
 только ранее сохранённые фрагменты.
 
 В разделе «Инструкции для модели» можно задать общие правила и отдельные
-дополнения для планировщика, разработчика и ревьюера. Сохраните профиль
+дополнения для планировщика, разработчика, исправлений и ревьюера. Сохраните профиль
 перед запуском. Поля необязательны, исходное задание сохраняется. Исправления
-используют инструкции разработчика. В той же сессии они уже есть в истории.
+используют поле «Исправления». В продолжающейся сессии сохраняется история разработки.
+Обязательные для всех этапов требования поместите в общие правила. Журнал показывает причину выбора полного или точечного ревью.
 Не указывайте секреты. Текст сохраняется локально и передаётся модели.
 Журнал показывает имя скилла и результат загрузки по событиям OpenCode
 `skill`. Чтение SKILL.md через read отображается как чтение файла.
 
-В «Настройках запуска» → «Инструкции для модели» можно изменить четыре поля
+В «Настройках запуска» → «Инструкции для модели» можно изменить пять полей
 или загрузить их из назначенного профиля. Нажмите «Сохранить» для выбранной
 очереди. Сохранение самого профиля не обновляет существующие запуски.
 Уже начатый вызов и готовый план сохраняются. При смене общих инструкций
-или правил разработчика следующий вызов разработки или исправления откроет
+или правил разработки и исправлений следующий вызов разработки или исправления откроет
 новую сессию OpenCode с той же рабочей копией. Для старых сессий без данных
 об инструкциях такой переход возможен и при первом использовании промптов.
 
@@ -269,7 +272,7 @@ small fix on already reviewed paths may resume the independent reviewer with
 the delta. New paths, schema/migration edits, large changes, model changes,
 high measured context usage and incompatible settings get a fresh full review.
 Repeated reads are estimates based on matching arguments between edits.
-They never stop a task. An unchanged rejected tree stops before another review.
+Repeated lookups alone do not stop a task. An unchanged rejected tree skips redundant review and allows one fresh correction within the remaining budget.
 
 The local qdocs MCP tool accepts only named topics in src/docs-server.js.
 Requests go to fixed public documentation URLs (including upstream GitHub
@@ -294,3 +297,13 @@ ignored files, setup steps or unrecognized package managers. Review scripts.
 Only repeated intermediate node --check requests for the same tracked source
 tree are reused. Final checks follow the existing verification and resume rules. Session statistics
 are exported in the background and drained before releasing the run lock.
+
+Only the initial implementation uses planned-implementation. Enabling planning
+after development has started does not trigger retrospective planning.
+Fix calls use correction guidance even with a saved plan. A fresh diagnostic
+session can use the plan as background. Review corrections keep the findings
+through check failures and pauses without reintroducing the implementation plan.
+The initial developer receives the complete plan plus up to four additional
+paths. Independent review still verifies the plan against current code.
+The call card counts completed lookups and measures elapsed time to the first
+successful edit tool event per call. This does not guarantee a nonempty diff.
