@@ -413,6 +413,11 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   item(head,'strong',phaseLabel(c.role)+' №'+ordinal)
   if(c.skills?.length) item(box,'small','Навыки QAgent · '+c.skills.join(', '))
   if(c.incremental) item(box,'small','Повторное ревью изменений')
+  if(c.forkedFrom) {
+    item(box,'small',(c.session?'История планировщика (Fork)':'Запрошен Fork планировщика')+' · '+c.forkedFrom.slice(0,12)).title=c.forkedFrom
+    const first=c.samples?.[0]
+    if(first) item(box,'small','Первый шаг · вход '+number(first.input)+' · из кэша '+number(first.cacheRead))
+  }
   if(c.firstEditMs!=null) item(box,'small','До первой операции редактирования · '+duration(c.firstEditMs)+' · поисков и чтений · '+(c.lookupsBeforeEdit??0))
   else if(c.lookupsBeforeEdit) item(box,'small','Поисков и чтений без редактирования · '+c.lookupsBeforeEdit)
   if(c.repeats) item(box,'small','Повторные запросы чтения и поиска · '+c.repeats)
@@ -449,7 +454,7 @@ function taskJournal(parent,t,key,run) {
     for(const e of shown) {
       const row=item(body,'div');row.className='journal-row'+(e.failed||e.kind==='error'?' journal-error':'')
       item(row,'small',(Number.isFinite(e.at)?new Date(e.at).toLocaleTimeString('ru-RU')+' · ':'')+phaseLabel(e.role))
-      item(row,'span',[['recovery','review_mode'].includes(e.kind)?e.name:e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
+      item(row,'span',[['recovery','review_mode','fork'].includes(e.kind)?e.name:e.kind==='tool'?toolLabel(e.name):e.kind==='check'?e.name+' · '+(e.failed?'Ошибка, код '+e.code:'Успешно'):'Ошибка',e.skill,e.name==='skill'?(e.failed?'Ошибка загрузки':e.loaded?'Загружен':''):null,e.file,
         e.offset!=null?'со строки '+e.offset:null,e.limit!=null?'до '+e.limit+' строк':null,
         e.outputBytes!=null?number(e.outputBytes)+' Б':null].filter(Boolean).join(' · '))
       if(e.error) {copyError(row,[e.name,e.code===undefined?'':'Exit '+e.code,e.detail??e.error].filter(Boolean).join('\n'));item(row,'pre',errorText(e.error))}
