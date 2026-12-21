@@ -24,7 +24,13 @@ export function recoverPhase(task) {
 }
 
 export function recordStep(call, part, at = Date.now()) {
-  const tokens = part.tokens || {}
+  const tokens = {...part.tokens}
+  // V2 reports these five disjoint token counts, but no total. Only derive
+  // it when all components are present; V1's reported total remains authoritative.
+  const components=[tokens.input,tokens.output,tokens.reasoning,tokens.cache?.read,tokens.cache?.write]
+  if(tokens.total===undefined && components.every(n=>Number.isSafeInteger(n)&&n>=0)) {
+    tokens.total=components.reduce((sum,n)=>sum+n,0)
+  }
   const sample = {at,step:call.steps}
   for (const [k,v] of Object.entries({...tokens, cacheRead:tokens.cache?.read, cacheWrite:tokens.cache?.write})) {
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {

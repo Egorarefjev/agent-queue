@@ -15,6 +15,28 @@ export function opencodeInvocation(args, windows = process.platform === 'win32')
   return {args:['cmd.exe','/d','/v:off','/s','/c',args.join(' ')],windowsVerbatimArguments:true}
 }
 
+const cliVersions = new Map()
+
+// V2 normally shares a background service. QAgent needs a private process so
+// role-specific permissions, provider configuration and cancellation stay local.
+export async function opencodeCommand(command, work, signal) {
+  const key=JSON.stringify(command)
+  let major=cliVersions.get(key)
+  if(major===undefined) {
+    const invocation=opencodeInvocation([...command,'--version'])
+    const {code,stdout}=await execute(work,invocation.args,{
+      signal,timeout:15000,idle:15000,stdoutLimit:4096,
+      windowsVerbatimArguments:invocation.windowsVerbatimArguments,
+    })
+    const match=stdout.trim().match(/^(?:opencode\s+)?v?(\d+)\.\d+\.\d+(?:[-+][\w.-]+)?$/i)
+    if(code!==0||!match) throw Error('Cannot determine OpenCode CLI version')
+    major=Number(match[1])
+    if(major!==1&&major!==2) throw Error('Unsupported OpenCode CLI major version: '+major)
+    cliVersions.set(key,major)
+  }
+  return major===2 ? [...command,'--standalone'] : command
+}
+
 const cudaOOM=/cudaMemGetInfo:\s*out of memory|CUDA(?: error)?[: ]+out of memory|cudaErrorMemoryAllocation/i
 function providerError(message) {
   const error=Error(diagnostic(message,Infinity))
@@ -25,7 +47,8 @@ function providerError(message) {
   return error
 }
 
-export async function opencode({run, task, role, prompt, signal, save, sessionDecision, reviewer, skills, instructions, background}, command = [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode']) {
+export async function opencode({run, task, role, prompt, signal, save, sessionDecision, reviewer, skills, instructions, background}, command) {
+  command ??= await opencodeCommand([run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode'],task.work,signal)
   const write = role === 'build' || role === 'fix'
   const session = write ? task.session : role==='review' ? reviewer : null
   if (reviewer && (role!=='review' || reviewer===task.session ||
@@ -41,7 +64,12 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
     external_directory:'deny', bash:'deny',
   }
   const mcp=research(task.work,permission)
-  const env = {OPENCODE_CONFIG_CONTENT:JSON.stringify({permission,mcp})}
+  // V2 worktree removal shares the edit permission, but checks an absolute
+  // directory instead of the project-relative resource used by file edits.
+  const policies = command.includes('--standalone')
+    ? ['edit:/*','edit:?:*','edit:\\*','edit:.'].map(resource=>({action:'tool.use',resource,effect:'deny'}))
+    : undefined
+  const env = {OPENCODE_CONFIG_CONTENT:JSON.stringify({permission,mcp,policies})}
   if(process.env.CONTEXT7_API_KEY) env.CONTEXT7_API_KEY=process.env.CONTEXT7_API_KEY
   const lookups=new Set()
   const config = run.opencodeConfig || process.env.OPENCODE_CONFIG
@@ -53,7 +81,8 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
   let lastSavedAt = 0
   function persist() { lastSavedAt = Date.now(); save() }
   persist()
-  let answer = '', stalledSteps=0
+  let answer = '', stalledSteps=0, truncated=false
+  const continued=[]
   const toolsSeen=new Set()
   let repeatedSince, usedTool=false, progressed=false
   const stderr=checkDiagnostics(run.contextLimit)
@@ -132,7 +161,15 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
           const stalled=(usedTool&&!progressed && at-repeatedSince>=run.idleTimeout) ||
             (!run.agentTimeout && stalledSteps>=120 && part.reason!=='stop')
           usedTool=progressed=false
-          if(part.reason==='length') throw Error('OpenCode response stopped at the output limit')
+          // V2 emits length before its automatic continuation. Never accept
+          // a truncated final reply, but let the CLI finish its own recovery.
+          if(part.reason==='length') {
+            truncated=true
+            // V2 continues prose rather than restating it. Preserve findings
+            // and plans; developer CHECK requests still use the final step.
+            if(!write && answer.trim()) continued.push(answer.trim())
+          }
+          else if(part.reason==='stop') truncated=false
           call.stepOpen = false
           recordStep(call,part,at)
           call.lastEvent = {kind:'step_finish',at}
@@ -145,11 +182,12 @@ export async function opencode({run, task, role, prompt, signal, save, sessionDe
         }
       },
     })
+    if(truncated) throw Error('OpenCode response stopped at the output limit')
     if (code !== 0 || !call.session || call.stepOpen || !answer.trim()) {
       throw providerError(stderr.full() || 'Incomplete OpenCode response')
     }
     call.success = true
-    return answer.trim()
+    return [...continued,answer.trim()].join('\n')
   } catch(error) {
     if(!signal?.aborted) {
       const output=stderr.full()

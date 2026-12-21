@@ -181,3 +181,39 @@ test('intermediate narration does not swallow the final check request',async()=>
   `
   assert.equal(await opencode({task,run,role:'build',prompt:'hello',save(){}},[process.execPath,'-e',script,'--']),'CHECK 0')
 })
+
+test('allows built-in output-limit continuation but rejects a terminal truncation',async()=>{
+  for(const continueRun of [false,true]) {
+    const task={work:process.cwd(),calls:[]}
+    const run={queues:[{tasks:[task]}],model:'mock'}
+    const script=`
+      const send=(type,part)=>console.log(JSON.stringify({type,part,sessionID:'review'}))
+      send('step_start',{})
+      send('text',{text:${continueRun}?'MAJOR: Fix the missing constraint':'APPROVE'})
+      send('step_finish',{reason:'length',tokens:{input:70,output:6,reasoning:4,cache:{read:30,write:0}}})
+      if(${continueRun}) {
+        send('step_start',{})
+        send('text',{text:'CHANGES_REQUIRED'})
+        send('step_finish',{reason:'stop'})
+      }
+    `
+    const result=opencode({task,run,role:'review',prompt:'hello',save(){}},[process.execPath,'-e',script,'--'])
+    if(continueRun) {
+      assert.equal(await result,'MAJOR: Fix the missing constraint\nCHANGES_REQUIRED')
+      assert.equal(task.calls[0].samples[0].total,110)
+      assert.equal(task.calls[0].steps,2)
+    } else {
+      await assert.rejects(result,/output limit/)
+      assert.ok(!task.calls[0].success)
+    }
+  }
+})
+
+test('detects the CLI version and isolates V2 without adding unsupported V1 flags',async()=>{
+  const {opencodeCommand}=await import('../src/opencode.js')
+  for(const [version,flags] of [['1.19.6',[]],['opencode v2.6.6',['--standalone']]]) {
+    const command=[process.execPath,'-e','console.log('+JSON.stringify(version)+')','--']
+    assert.deepEqual(await opencodeCommand(command,process.cwd()),[...command,...flags])
+  }
+  await assert.rejects(opencodeCommand([process.execPath,'-e','console.log("unknown")','--'],process.cwd()),/Cannot determine/)
+})
