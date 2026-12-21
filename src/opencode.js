@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { research } from './research.js'
+import { roleConfig } from './opencode-role.js'
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
 import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from './journal.js'
@@ -19,22 +19,27 @@ const cliVersions = new Map()
 
 // V2 normally shares a background service. QAgent needs a private process so
 // role-specific permissions, provider configuration and cancellation stay local.
-export async function opencodeCommand(command, work, signal) {
+async function detectCli(command, work, signal) {
   const key=JSON.stringify(command)
-  let major=cliVersions.get(key)
-  if(major===undefined) {
+  let version=cliVersions.get(key)
+  if(version===undefined) {
     const invocation=opencodeInvocation([...command,'--version'])
     const {code,stdout}=await execute(work,invocation.args,{
       signal,timeout:15000,idle:15000,stdoutLimit:4096,
       windowsVerbatimArguments:invocation.windowsVerbatimArguments,
     })
-    const match=stdout.trim().match(/^(?:opencode\s+)?v?(\d+)\.\d+\.\d+(?:[-+][\w.-]+)?$/i)
+    const match=stdout.trim().match(/^(?:opencode\s+)?v?((\d+)\.\d+\.\d+(?:[-+][\w.-]+)?)$/i)
     if(code!==0||!match) throw Error('Cannot determine OpenCode CLI version')
-    major=Number(match[1])
+    const major=Number(match[2])
     if(major!==1&&major!==2) throw Error('Unsupported OpenCode CLI major version: '+major)
-    cliVersions.set(key,major)
+    version=match[1]
+    cliVersions.set(key,version)
   }
-  return major===2 ? [...command,'--standalone'] : command
+  return {version,command:version.startsWith('2.') ? [...command,'--standalone'] : command}
+}
+
+export async function opencodeCommand(command, work, signal) {
+  return (await detectCli(command,work,signal)).command
 }
 
 const cudaOOM=/cudaMemGetInfo:\s*out of memory|CUDA(?: error)?[: ]+out of memory|cudaErrorMemoryAllocation/i
@@ -48,15 +53,18 @@ function providerError(message) {
 }
 
 export async function opencode({run, task, role, prompt, fork, signal, save, sessionDecision, reviewer, reviewMode, skills, instructions, background}, command) {
-  command ??= await opencodeCommand([run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode'],task.work,signal)
-  const write = role === 'build' || role === 'fix'
+  const cli=command ? {command} : await detectCli(
+    [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode'],task.work,signal)
+  command=cli.command
+  const v2=command.includes('--standalone')
+  const {agent,permission,mcp,policies,sharedPlan,write}=roleConfig(task.work,role,v2,cli.version)
   const session = write ? task.session : role==='review' ? reviewer : null
   if (reviewer && (role!=='review' || reviewer===task.session ||
     !task.calls.some(c=>c.role==='review' && c.session===reviewer && c.success && c.model===run.model))) throw Error('Invalid reviewer session')
   const args = [...command, 'run', '--format', 'json', '--model', run.model,
-    '--agent', write ? 'build' : 'plan']
+    '--agent', agent]
   const parent=task.calls.at(-1)
-  const inherit=fork && command.includes('--standalone') && role==='build' && !session &&
+  const inherit=fork && v2 && role==='build' && !session &&
     parent?.role==='plan' && parent.success && parent.model===run.model &&
     parent.session===fork.session && /^ses_[A-Za-z0-9_-]{1,128}$/.test(fork.session)
   if (session) args.push('--session', session)
@@ -64,19 +72,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
     args.push('--session',fork.session,'--fork')
     prompt=fork.prompt
   }
-  // Use stdin for the task text so long prompts never become shell arguments.
-  const permission = {
-    '*':'deny', read:{'*':'allow','*.env':'deny','*.env.*':'deny','*.key':'deny','*.pem':'deny'},
-    glob:'allow', grep:'allow', list:'allow', skill:'allow',
-    edit:write ? {'*':'allow','*.env':'deny','*.env.*':'deny','.git':'deny','.git/**':'deny'} : 'deny',
-    external_directory:'deny', bash:'deny',
-  }
-  const mcp=research(task.work,permission)
-  // V2 worktree removal shares the edit permission, but checks an absolute
-  // directory instead of the project-relative resource used by file edits.
-  const policies = command.includes('--standalone')
-    ? ['edit:/*','edit:?:*','edit:\\*','edit:.'].map(resource=>({action:'tool.use',resource,effect:'deny'}))
-    : undefined
+  if(sharedPlan) prompt='Planning only. File changes are disabled for this turn. Do not call edit, write or worktree tools.\n'+prompt
   const env = {OPENCODE_CONFIG_CONTENT:JSON.stringify({permission,mcp,policies})}
   if(process.env.CONTEXT7_API_KEY) env.CONTEXT7_API_KEY=process.env.CONTEXT7_API_KEY
   const lookups=new Set()

@@ -416,7 +416,11 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   if(c.forkedFrom) {
     item(box,'small',(c.session?'История планировщика (Fork)':'Запрошен Fork планировщика')+' · '+c.forkedFrom.slice(0,12)).title=c.forkedFrom
     const first=c.samples?.[0]
-    if(first) item(box,'small','Первый шаг · вход '+number(first.input)+' · из кэша '+number(first.cacheRead))
+    if(first) {
+      const total=first.input+first.cacheRead+(first.cacheWrite??0)
+      const share=total>0?' ('+(100*first.cacheRead/total).toFixed(1)+'%)':''
+      item(box,'small','Первый шаг · вход '+number(first.input)+' · из кэша '+number(first.cacheRead)+share)
+    }
   }
   if(c.firstEditMs!=null) item(box,'small','До первой операции редактирования · '+duration(c.firstEditMs)+' · поисков и чтений · '+(c.lookupsBeforeEdit??0))
   else if(c.lookupsBeforeEdit) item(box,'small','Поисков и чтений без редактирования · '+c.lookupsBeforeEdit)
