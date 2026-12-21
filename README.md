@@ -8,6 +8,8 @@ Run development tasks in dependency order with OpenCode. Save several queues, se
 
 Install Node.js 24, Git with a configured commit identity and the native OpenCode CLI. Configure your provider in OpenCode first. Verify that your model appears in `opencode models`. Use an executable on PATH or set `AGENT_QUEUE_OPENCODE` to its absolute path. On Windows, an explicit OpenCode .cmd or .bat launcher is supported if its path and arguments contain no spaces or shell-special characters. Use a native executable for paths with spaces.
 
+OpenCode 1.x and 2.x use the same queue UI. QAgent detects the executable version and uses an isolated server for 2.x. To try 2.6.6 without replacing 1.x, install the official `@opencode/cli@2.6.6` package under a separate npm prefix and select its executable in a duplicate profile. Keep the existing provider configuration (V1 syntax is supported), choose a separate OpenCode data directory, and start with a small new queue. Do not switch binaries or reuse another version's session database during an active run. Restart Agent Queue after changing an installed executable in place. V2 has different compaction behavior and does not provide built-in LSP; separate MCP integrations remain available.
+
 From the Agent Queue checkout on Windows or Linux, install the optional desktop shell and start it.
 
 ```sh
