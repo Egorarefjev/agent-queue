@@ -3,7 +3,7 @@ import { roleConfig } from './opencode-role.js'
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
 import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from './journal.js'
-import { recordStep, recordFirstEdit } from './telemetry.js'
+import { recordStep, recordEditProgress } from './telemetry.js'
 
 // Support the previous Windows launcher without enabling a shell for checks.
 // OpenCode receives prompts through stdin, and arguments must be shell-safe.
@@ -154,7 +154,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
             if (lookups.has(fingerprint)) call.repeats=(call.repeats??0)+1
             if (lookups.size<500 && fingerprint.length<4096) lookups.add(fingerprint)
           }
-          recordFirstEdit(call,part,at)
+          recordEditProgress(call,part,at)
           toolJournal(call,part,task.work,at)
           call.lastEvent = {kind:'tool_use',at}
           persist()
@@ -186,7 +186,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
           if(stalled) throw Object.assign(Error('Repeated steps without new tool activity'),{code:'TOOL_LOOP'})
         } else if (['step_start','text','reasoning'].includes(event.type)) {
           call.lastEvent = {kind:event.type,at}
-          if (event.type === 'step_start') {call.stepOpen = true;answer=''}
+          if (event.type === 'step_start') {call.stepOpen = true;call.stepStartedAt=at;answer=''}
           if (event.type !== 'reasoning' || at-lastSavedAt >= 2000) persist()
         }
       },

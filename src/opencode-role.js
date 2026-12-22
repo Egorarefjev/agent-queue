@@ -7,7 +7,7 @@ export function roleConfig(work, role, v2, version) {
   const write = role==='build' || role==='fix'
   const permission = {
     '*':'deny', read:{'*':'allow','*.env':'deny','*.env.*':'deny','*.key':'deny','*.pem':'deny'},
-    glob:'allow', grep:'allow', list:'allow', skill:'allow',
+    glob:'allow', grep:'allow', list:'allow', skill:role==='review' ? 'allow' : {'*':'allow','code-review-and-quality':'deny'},
     edit:write ? {'*':'allow','*.env':'deny','*.env.*':'deny','.git':'deny','.git/**':'deny'} : sharedPlan ? 'ask' : 'deny',
     external_directory:'deny', bash:'deny',
   }

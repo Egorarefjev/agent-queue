@@ -318,14 +318,16 @@ test('only the first build inherits planning and a failed fork retries with the 
   const task={work,id:'a',prompt:'ORIGINAL_TASK',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
   const run={model:'mock',planPrompt:'PLAN_ONLY',buildPrompt:'BUILD_ONLY',plan:true,setup:[],checks:[[process.execPath,'--version']]}
   const roles=[]
-  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,fork})=>{
+  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,fork,instructions})=>{
     roles.push(role)
+    if(role==='build') assert.match(instructions,/Do not load that skill or start a review pass/)
     if(role==='plan'){
       task.calls.push({role,model:run.model,session:'ses_plan',success:true})
       return 'SAVED_PLAN'
     }
     if(roles.length===2){
       assert.equal(fork.session,'ses_plan')
+      assert.match(fork.prompt,/applied only to the planner/)
       assert.match(fork.prompt,/BUILD_ONLY/)
       assert.match(fork.prompt,/--version/)
       assert.doesNotMatch(fork.prompt,/ORIGINAL_TASK|SAVED_PLAN|PLAN_ONLY/)

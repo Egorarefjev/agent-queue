@@ -86,7 +86,7 @@ export async function develop(ctx, agent = opencode) {
         planner.model===run.model && planner.instructions===run.instructions &&
         planner.planPrompt===run.planPrompt && planner.contextLimit===run.contextLimit
         ? {session:planner.session,prompt:[
-          'Planning is complete. Switch to implementation. Follow the original task and implement the preceding plan. Reuse earlier tool results. Start with the first change, checking current code where needed. Never run shell or Git.',
+          'Planning is complete. Switch to implementation. Earlier planning instructions and read-only restrictions applied only to the planner. Keep the original requirements and shared project rules. Use the preceding plan as guidance. Reuse earlier tool results. Start with the first change, checking current code where needed. Never run shell or Git.',
           run.buildPrompt,formatNotice,buildInstructions(menu)
         ].filter(Boolean).join('\n')} : undefined
       if(role==='fix' && reviewIssue && sessionDecision?.fresh) {
