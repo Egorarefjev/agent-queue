@@ -27,13 +27,14 @@ test('review and unverified CLI versions retain the read-only plan agent',()=>{
   }
 })
 
-test('only independent review can request the project review skill',()=>{
+test('only implementation and fix sessions restrict the project review skill',()=>{
   for(const version of ['1.19.6','2.6.6']) {
-    for(const role of ['plan','build','fix']) {
+    for(const role of ['build','fix']) {
       const {permission}=config(role,version)
       assert.equal(permission.skill['code-review-and-quality'],'deny')
       assert.equal(permission.skill['*'],'allow')
     }
+    assert.equal(config('plan',version).permission.skill,'allow')
     assert.equal(config('review',version).permission.skill,'allow')
   }
 })
