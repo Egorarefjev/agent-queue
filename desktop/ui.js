@@ -397,7 +397,7 @@ function tokenGrid(parent,c,contextLimit) {
     const samples=c.samples.slice(-24),max=Math.max(1,...samples.map(s=>s.output??0))
     item(parent,'small','Генерация за последние '+samples.length+' шагов')
     const chart=item(parent,'div');chart.className='token-chart';chart.setAttribute('role','img');chart.setAttribute('aria-label','Выходные токены по шагам: '+samples.map(s=>s.step+': '+number(s.output)).join(', '))
-    for(const s of samples) {const col=item(chart,'div');col.className='chart-column';col.title='Шаг '+s.step+' · '+number(s.output)+' токенов';item(col,'div').style.height=(100*(s.output??0)/max)+'%'}
+    for(const s of samples) {const col=item(chart,'div');col.className='chart-column';col.title='Шаг '+s.step+' · '+number(s.output)+' токенов'+(Number.isFinite(s.ms)?' · '+duration(s.ms):'');item(col,'div').style.height=(100*(s.output??0)/max)+'%'}
   }
   const metrics=item(parent,'div');metrics.className='metric-grid'
   stat(metrics,'Вход за вызов',number(c.tokens?.input))
@@ -424,6 +424,10 @@ function callMetrics(parent,c,active,ordinal,contextLimit) {
   }
   if(c.firstEditMs!=null) item(box,'small','До первой операции редактирования · '+duration(c.firstEditMs)+' · поисков и чтений · '+(c.lookupsBeforeEdit??0))
   else if(c.lookupsBeforeEdit) item(box,'small','Поисков и чтений без редактирования · '+c.lookupsBeforeEdit)
+  if(c.lastEditMs!=null) {
+    item(box,'small','Поисков и чтений после последней правки · '+c.lookupsAfterEdit)
+    clock(box,()=>'После последней правки · '+duration((active?Date.now():callEnd(c))-c.started-c.lastEditMs))
+  }
   if(c.repeats) item(box,'small','Повторные запросы чтения и поиска · '+c.repeats)
   if(c.serena!==undefined) item(box,'small',c.serena?'Serena обнаружена':'Поиск по файлам')
   clock(head,()=>duration((active?Date.now():callEnd(c))-(c.started??NaN)))

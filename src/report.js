@@ -8,6 +8,19 @@ const states={completed:'Готово',needs_attention:'Нужно исправ�
 const verdicts={APPROVE:'Одобрено',CHANGES_REQUIRED:'Требуются исправления',INVALID:'Неоднозначный ответ'}
 const quoted=text=>diagnostic(text,Infinity).split(/\r?\n/).map(line=>'> '+line).join('\n')
 
+function callStats(c,index) {
+  const fields=['input','output','reasoning','cacheRead','cacheWrite']
+    .filter(key=>Number.isFinite(c.tokens?.[key])).map(key=>key+' '+c.tokens[key])
+  if(Number.isFinite(c.ms)) fields.unshift(Math.round(c.ms/1000)+' с')
+  const longest=c.samples?.reduce((best,s)=>Number.isFinite(s.ms)&&(!best||s.ms>best.ms)?s:best,null)
+  if(longest) fields.push('самый долгий шаг №'+longest.step+' ('+Math.round(longest.ms/1000)+' с)')
+  if(Number.isFinite(c.compactions?.count)) fields.push('сжатий в сессии '+c.compactions.count)
+  if(Number.isFinite(c.lastEditMs) && Number.isFinite(c.ms)) {
+    fields.push('после последней правки '+Math.round(Math.max(0,c.ms-c.lastEditMs)/1000)+' с, чтений и поисков '+c.lookupsAfterEdit)
+  }
+  return '- №'+(index+1)+' '+c.role+' · '+fields.join(' · ')
+}
+
 export function renderReport(run) {
   const lines=['# '+run.queues.map(q=>q.name).join(' · '),'','Запуск: '+run.id]
   for(const queue of run.queues) {
@@ -28,6 +41,7 @@ export function renderReport(run) {
         const times=new Map()
         for(const c of calls) times.set(c.role,(times.get(c.role)??0)+(c.ms??0))
         lines.push('', 'Время модели по ролям (с): '+[...times].map(([k,v])=>k+' '+Math.round(v/1000)).join(' · '))
+        lines.push('', 'Обращения к OpenCode', '', ...calls.map(callStats))
       }
       const tokens=['input','output','reasoning','cacheRead','cacheWrite'].flatMap(key=>{
         const values=(task.calls??[]).map(c=>c.tokens?.[key]).filter(Number.isFinite)
