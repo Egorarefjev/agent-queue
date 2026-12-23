@@ -293,7 +293,9 @@ test('review corrections isolate development history and preserve every blocker 
     assert.equal(task.session,null)
     assert.equal(sessionDecision.reason,'review_fix')
     for(const text of ['Original requirements','Shared rules','Fix rules','MAJOR: fix schema.sql','CRITICAL: preserve ownership'])assert.ok(prompt.includes(text))
-    assert.doesNotMatch(prompt,/Developer rules|Full original plan|Implementation summary|Reviewer rules|Implement in place/)
+    assert.doesNotMatch(prompt,/Developer rules|Full original plan|Reviewer rules|Implement in place/)
+    assert.match(prompt,/Previous implementation summary: Implementation summary/)
+    assert.match(prompt,/\+initial/)
     task.session='correction'
     if(roles.length===4)throw Object.assign(Error('retry'),{code:'TRANSIENT'})
     assert.equal(fs.readFileSync(file,'utf8'),'initial')
@@ -304,4 +306,39 @@ test('review corrections isolate development history and preserve every blocker 
   assert.equal(task.fixAttempts,1)
   assert.equal(task.summary,'Implementation summary\nFixed constraint')
   assert.equal(task.results.length,2)
+})
+
+test('only the first build inherits planning and a failed fork retries with the full task and plan',async t=>{
+  const work=fs.mkdtempSync(join(tmpdir(),'queue-fork-'))
+  t.after(()=>fs.rmSync(work,{recursive:true,force:true,maxRetries:5}))
+  git(work,'init','-b','dev')
+  git(work,'config','user.name','Test')
+  git(work,'config','user.email','test@example.org')
+  git(work,'commit','--allow-empty','-m','base')
+  const task={work,id:'a',prompt:'ORIGINAL_TASK',base:git(work,'rev-parse','HEAD'),needs:[],results:[],calls:[]}
+  const run={model:'mock',planPrompt:'PLAN_ONLY',buildPrompt:'BUILD_ONLY',plan:true,setup:[],checks:[[process.execPath,'--version']]}
+  const roles=[]
+  await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,fork,instructions})=>{
+    roles.push(role)
+    if(role==='build') assert.match(instructions,/Do not load that skill or start a review pass/)
+    if(role==='plan'){
+      task.calls.push({role,model:run.model,session:'ses_plan',success:true})
+      return 'SAVED_PLAN'
+    }
+    if(roles.length===2){
+      assert.equal(fork.session,'ses_plan')
+      assert.match(fork.prompt,/applied only to the planner/)
+      assert.match(fork.prompt,/BUILD_ONLY/)
+      assert.match(fork.prompt,/--version/)
+      assert.doesNotMatch(fork.prompt,/ORIGINAL_TASK|SAVED_PLAN|PLAN_ONLY/)
+      throw Object.assign(Error('Missing session'),{code:'FORK_UNAVAILABLE'})
+    }
+    assert.equal(fork,undefined)
+    assert.match(prompt,/ORIGINAL_TASK/)
+    assert.match(prompt,/SAVED_PLAN/)
+    if(role==='review') return 'APPROVE'
+    fs.writeFileSync(join(work,'change.js'),'// implemented\n')
+    return 'Done'
+  })
+  assert.deepEqual(roles,['plan','build','build','review'])
 })

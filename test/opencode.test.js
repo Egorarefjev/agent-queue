@@ -217,3 +217,41 @@ test('detects the CLI version and isolates V2 without adding unsupported V1 flag
   }
   await assert.rejects(opencodeCommand([process.execPath,'-e','console.log("unknown")','--'],process.cwd()),/Cannot determine/)
 })
+
+test('only v2 build forks the successful plan, and the parent cannot become the developer',async ()=>{
+  const script=`
+    const text=require('node:fs').readFileSync(0,'utf8')
+    const args=process.argv.slice(1)
+    if(args.includes('run')) console.log(JSON.stringify({type:'text',sessionID:text==='reuse'?'ses_plan':'child',part:{text:JSON.stringify({text,args})}}))
+  `
+  for(const [role,v2,short] of [['build',true,'start'],['build',false,'start'],['review',true,'start'],['fix',true,'start'],['build',true,'reuse']]){
+    const task={work:process.cwd(),calls:[{role:'plan',success:true,model:'mock',session:'ses_plan'}]}
+    const run={queues:[{tasks:[task]}],model:'mock'}
+    const reply=opencode({task,run,role,prompt:'full',fork:{session:'ses_plan',prompt:short},save(){}},
+      [process.execPath,'-e',script,'--',...(v2?['--standalone']:[])])
+    if(short==='reuse'){
+      await assert.rejects(reply,/Unexpected OpenCode session/)
+      assert.equal(task.session,undefined)
+      continue
+    }
+    const {text,args}=JSON.parse(await reply)
+    const inherited=v2 && role==='build'
+    assert.equal(text,inherited?'start':'full')
+    assert.equal(args.includes('--fork'),inherited)
+    assert.equal(args.includes('--session'),inherited)
+    assert.equal(task.calls.at(-1).forkedFrom,inherited?'ses_plan':undefined)
+    if(inherited){
+      assert.equal(args[args.indexOf('--session')+1],'ses_plan')
+      assert.equal(task.session,'child')
+    }
+  }
+})
+
+test('OpenCode v2 missing fork source signals a fresh build',async ()=>{
+  const task={work:process.cwd(),calls:[{role:'plan',success:true,model:'mock',session:'ses_plan'}]}
+  const run={queues:[{tasks:[task]}],model:'mock'}
+  const script=`console.log(JSON.stringify({type:'error',sessionID:'',error:{type:'unknown',message:'Session not found'}}))`
+  await assert.rejects(opencode({task,run,role:'build',prompt:'full',fork:{session:'ses_plan',prompt:'start'},save(){}},
+    [process.execPath,'-e',script,'--','--standalone']),{code:'FORK_UNAVAILABLE'})
+  assert.equal(task.session,undefined)
+})

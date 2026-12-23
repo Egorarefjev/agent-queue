@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { writeRunReport, renderPullRequest, reportDirectory } from '../src/report.js'
+import { renderReport, writeRunReport, renderPullRequest, reportDirectory } from '../src/report.js'
 
 test('local report keeps per-task notes, check outcomes and commit without secrets',t=>{
   const root=fs.mkdtempSync(join(tmpdir(),'queue-report-'))
@@ -44,4 +44,12 @@ test('report path defaults beside the app and rejects paths inside worktrees',t=
   assert.equal(reportDirectory({}),join(import.meta.dirname,'../reports'))
   const run={id:'12345678-1234-1234-1234-123456789abc',repo:join(root,'repo'),workDirectory:join(root,'work'),reportDirectory:join(root,'work','reports'),queues:[{name:'bad',tasks:[]}]}
   assert.throws(()=>writeRunReport(run),/outside worktrees/)
+})
+
+test('report separates developer calls and session counts without guessing missing data',()=>{
+  const calls=[{role:'build',ms:15000,lastEditMs:3000,lookupsAfterEdit:4,tokens:{output:100},compactions:{count:2}},
+    {role:'fix',ms:2000,tokens:{reasoning:0}}]
+  const report=renderReport({queues:[{tasks:[{id:'one',calls}]}]})
+  assert.match(report,/№1 build · 15 с · output 100 · сжатий в сессии 2 · после последней правки 12 с, чтений и поисков 4/)
+  assert.match(report,/№2 fix · 2 с · reasoning 0\n/)
 })

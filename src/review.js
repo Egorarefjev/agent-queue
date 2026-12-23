@@ -6,11 +6,10 @@ import { diagnostic } from './journal.js'
 // mentioned in the review body or a guess based on natural language.
 export const reviewInstructions = 'Review correctness, tests, edge cases, reuse and architecture. ' +
   'Critical and major defects both block approval. Report each on a separate line starting CRITICAL: or MAJOR: with the location, concrete impact and required correction. ' +
-  'Major includes broken requirements, incorrect results, incompatible contracts, material regressions or missing failure handling with a demonstrated consequence. Minor polish and speculative concerns are optional. ' +
-  'Formatting conventions such as a missing final newline are non-blocking unless explicitly required or proven to fail a required check. Do not predict a lint failure from a diff marker or directory argument alone. ' +
-  'Keep findings concise. For CHANGES_REQUIRED report only required corrections and necessary evidence. Omit inventories of verified code, optional suggestions and recaps of the task. End with exactly one standalone verdict line: ' +
-  'APPROVE if there are no blocking issues, or CHANGES_REQUIRED if there are blocking issues. ' +
-  'For CHANGES_REQUIRED, describe the concrete required fixes before the verdict. Non-blocking observations must not require changes.'
+  'Block demonstrated requirement, correctness, contract, regression or failure-handling defects. Skip cosmetic and speculative issues. ' +
+  'No fixed runner diff cap. Apply explicit task limits using measured lengths. Account for automatic formatting. ' +
+  'Formatting including missing final newline only blocks if required or proven to fail checks. Never infer lint failure from a diff marker alone. ' +
+  'Give only necessary evidence and required fixes. End with exactly one standalone verdict line: APPROVE if clear, otherwise CHANGES_REQUIRED.'
 
 export function parseReview(answer) {
   const lines=answer.trim().split(/\r?\n/)

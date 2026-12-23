@@ -1,3 +1,4 @@
+import { correctionContext } from './correction.js'
 import { dependencyIssue } from './dependencies.js'
 import { guidance, handoff } from './guidance.js'
 import { createHash } from 'node:crypto'
@@ -14,6 +15,7 @@ import { reviewTask } from './recheck.js'
 export async function develop(ctx, agent = opencode) {
   const {task, queue, signal, save, verifyExisting=false, refresh=()=>ctx.run} = ctx
   let run = refresh()
+  let planner
   let reviewIssue=task.pendingReview ?? null
   const deps = queue.tasks.filter(t => task.needs.includes(t.id)).map(t => [t.id,t.commit,t.summary])
   const brief = 'Follow AGENTS.md. Reuse existing code. Never run shell or Git. ' +
@@ -78,10 +80,22 @@ export async function develop(ctx, agent = opencode) {
     try {
       const skill=guidance(role,task)
       if(role==='fix' && task.session && run.fixPrompt) prompt=run.fixPrompt+'\n'+prompt
-      return await agent({...ctx, run, role, prompt, sessionDecision, reviewer, reviewMode, skills:skill.ids, instructions:skill.text})
+      // Only inherit a plan completed in this invocation. Resumes and retries
+      // must respect any edits already made in the working copy.
+      const fork=role==='build' && !recovered && !task.session && planner?.session &&
+        planner.model===run.model && planner.instructions===run.instructions &&
+        planner.planPrompt===run.planPrompt && planner.contextLimit===run.contextLimit
+        ? {session:planner.session,prompt:[
+          'Planning is complete. Switch to implementation. Earlier planning instructions and read-only restrictions applied only to the planner. Keep the original requirements and shared project rules. Use the preceding plan as guidance. Reuse earlier tool results. Start with the first change, checking current code where needed. Never run shell or Git.',
+          run.buildPrompt,formatNotice,buildInstructions(menu)
+        ].filter(Boolean).join('\n')} : undefined
+      if(role==='fix' && reviewIssue && sessionDecision?.fresh) {
+        prompt+='\n'+correctionContext(task,run,reviewIssue,skill.text+prompt)
+      }
+      return await agent({...ctx, run, role, prompt, fork, sessionDecision, reviewer, reviewMode, skills:skill.ids, instructions:skill.text})
     } catch(error) {
       signal.throwIfAborted()
-      const lostSession=resuming&&['CONTEXT_OVERFLOW','SESSION_MISSING'].includes(error.code)
+      const lostSession=error.code==='FORK_UNAVAILABLE'||resuming&&['CONTEXT_OVERFLOW','SESSION_MISSING'].includes(error.code)
       const loop=error.code==='TOOL_LOOP'
       const oom=error.code==='CUDA_OOM'
       if(oom&&!recovered) {
@@ -130,7 +144,7 @@ export async function develop(ctx, agent = opencode) {
     const message=!diagnostics.truncated && estimateTokens(context+detail)<=inputBudget(options) ? detail : safe
     return 'Command: '+diagnostic(argv[0],Infinity)+' ('+kind+')\nExit '+code+'\n'+message
   }
-  const format = (settings) => formatChanges({work:task.work,base:task.base,commands:settings.format,eslintFix:settings.eslintFix,runCheck:check})
+  const format = (settings) => formatChanges({work:task.work,base:task.base,commands:settings.format,eslintFix:settings.eslintFix,runCheck:check,onFormatted:files=>{task.formattedFiles=files}})
   const guard=()=>dependencyIssue(task.work,task.base,snapshot(task.work,task.base,{checkWhitespace:false}))
   const rejected=new Map()
   async function verify(verification) {
@@ -181,9 +195,16 @@ export async function develop(ctx, agent = opencode) {
   run=refresh()
   let menu = run.checks?.map((cmd,i) => [i,...cmd])??[]
   if (run.plan && !task.plan?.trim() && !task.buildStarted && !task.implementationReady && !verifyExisting) {
+    const start=task.calls?.length??0
+    const settings=run
     task.plan = await ask('plan', brief +
       '\nPlan only. Write the entire implementation plan in English, regardless of task language. Preserve exact identifiers and localized product strings. Return an actionable implementation plan with relevant file paths, existing components to reuse, ' +
-      'contract constraints, edge cases and targeted checks. Keep it focused. Short plans are fine for simple tasks. Avoid repeating the task text or dumping source code.')
+      'contract constraints, edge cases and targeted checks. Keep it focused. Short plans are fine for simple tasks. Avoid repeating the task text or dumping source code.',settings)
+    const call=task.calls?.at(-1)
+    if(task.calls?.length>start && call?.role==='plan' && call.success && task.plan.trim()) {
+      planner={session:call.session,model:call.model,instructions:settings.instructions,
+        planPrompt:settings.planPrompt,contextLimit:settings.contextLimit}
+    }
     save()
   }
   menu = run.checks.map((cmd,i) => [i,...cmd])
@@ -191,9 +212,8 @@ export async function develop(ctx, agent = opencode) {
   const plan = task.plan?.trim() ? '\nImplementation plan (check relevant assumptions as you edit):\n' + task.plan + handoff(task) : ''
   const formatNotice = (run.format?.length || run.eslintFix) ? '\nThe scheduler automatically formats changed files before checks; do not spend time manually fixing formatting-only issues.' : ''
   const resume=task.buildStarted?'\nContinue interrupted work. Inspect existing changes first and preserve completed work.':''
-  let prompt = brief + plan + formatNotice + resume +
-    '\nImplement in place. Start editing once the relevant contracts are clear. The runner executes configured checks after your summary. To request a check reply only CHECK <index>. ' +
-    JSON.stringify(menu) + '. Otherwise summarize your changes.'
+  const buildInstructions=checks=>'\nImplement in place. Start editing once the relevant contracts are clear. The runner executes configured checks after your summary. To request a check reply only CHECK <index>. ' + JSON.stringify(checks) + '. Otherwise summarize your changes.'
+  let prompt = brief + plan + formatNotice + resume + buildInstructions(menu)
   const seen = new Set()
   let previousFailure, retriedStall=false
   const requests = new Set()
@@ -259,7 +279,8 @@ export async function develop(ctx, agent = opencode) {
       const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
       const reviewer=refresh()
       if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
-      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+reviewPlan,save,
+      const evidence='Full diff length in characters: '+diff.length+'. Files rewritten by the configured formatter: '+JSON.stringify(task.formattedFiles??[])
+      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+reviewPlan,evidence,save,
         current:()=>verificationKey(reviewer)===verificationKey(refresh()),
         ask:(role,prompt,session,mode)=>ask(role,prompt,reviewer,false,session,mode)})
       if(issue===null) {verifyOnly=true;continue}

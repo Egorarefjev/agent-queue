@@ -32,6 +32,10 @@ export function recordStep(call, part, at = Date.now()) {
     tokens.total=components.reduce((sum,n)=>sum+n,0)
   }
   const sample = {at,step:call.steps}
+  if(Number.isFinite(call.stepStartedAt)) {
+    sample.ms=Math.max(0,at-call.stepStartedAt)
+    delete call.stepStartedAt
+  }
   for (const [k,v] of Object.entries({...tokens, cacheRead:tokens.cache?.read, cacheWrite:tokens.cache?.write})) {
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
       call.tokens[k] = (call.tokens[k] || 0) + v
@@ -42,13 +46,16 @@ export function recordStep(call, part, at = Date.now()) {
 }
 
 // A completed edit tool is observable even when the resulting diff is empty.
-export function recordFirstEdit(call, part, at) {
-  if (!['build','fix'].includes(call.role) || call.firstEditMs !== undefined) return
+export function recordEditProgress(call, part, at) {
+  if (!['build','fix'].includes(call.role)) return
   const {tool,state}=part
   if (state?.status!=='completed' || state.error) return
   if (['edit','write','apply_patch','multiedit'].includes(tool)) {
-    call.firstEditMs=Math.max(0,at-call.started)
+    call.lastEditMs=Math.max(0,at-call.started)
+    call.firstEditMs??=call.lastEditMs
+    call.lookupsAfterEdit=0
   } else if (['read','grep','glob','list','qdocs_lookup'].includes(tool) || tool?.startsWith?.('serena_')) {
-    call.lookupsBeforeEdit=(call.lookupsBeforeEdit??0)+1
+    const key=call.firstEditMs===undefined?'lookupsBeforeEdit':'lookupsAfterEdit'
+    call[key]=(call[key]??0)+1
   }
 }

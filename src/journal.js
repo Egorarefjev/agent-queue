@@ -58,10 +58,14 @@ export function checkDiagnostics(contextLimit) {
   }
 }
 
-function projectPath(work,value) {
+function projectPath(work,value,entry) {
   if(typeof value!=='string' || !value || value.length>1000 || /[\r\n\0]/.test(value)) return
   const rel=path.relative(work,path.resolve(work,value))
-  if(!rel || rel==='..' || rel.startsWith('..'+path.sep) || path.isAbsolute(rel)) return
+  if(!rel) {entry.scope='root';return}
+  if(rel==='..' || rel.startsWith('..'+path.sep) || path.isAbsolute(rel)) {
+    entry.scope='external'
+    return
+  }
   if(rel.split(path.sep).some(p=>/^\.env(?:\.|$)|^\.git$|\.(?:pem|key)$/i.test(p))) return
   return rel.slice(0,240)
 }
@@ -77,8 +81,12 @@ export function recordJournal(call,entry) {
 
 export function toolJournal(call,part,work,at=Date.now()) {
   const state=part.state??{}, input=state.input??{}
-  const file=projectPath(work,input.filePath??input.path??input.relative_path)
   const entry={at,kind:'tool',name:String(part.tool??'unknown').slice(0,80)}
+  const value=input.filePath??input.path??input.relative_path
+  const file=projectPath(work,value,entry)
+  if(!file && !entry.scope && ['glob','grep','read','list'].includes(entry.name)) {
+    entry.scope=value==null?'unspecified':'hidden'
+  }
   if(entry.name==='skill') {
     const id=input.id??input.name
     if(typeof id==='string'&&/^[a-zA-Z0-9._-]{1,100}$/.test(id)) entry.skill=diagnostic(id)
@@ -94,7 +102,10 @@ export function toolJournal(call,part,work,at=Date.now()) {
   }
   if(state.status==='error') {
     entry.failed=true
-    entry.error=diagnostic(state.error)
+    if(/permission denied:\s*external_directory/i.test(state.error)) {
+      entry.scope='external'
+      entry.error='Permission denied: external_directory'
+    } else entry.error=diagnostic(state.error)
   }
   recordJournal(call,entry)
 }

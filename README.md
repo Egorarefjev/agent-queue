@@ -25,6 +25,8 @@ The desktop interface is currently in Russian. The CLI has no package dependenci
 4. Select **Связать очереди последовательно** to chain queues. Otherwise each starts from the selected branch. Push is off by default. When enabled the runner pushes each verified commit only to its own new `queue/*` branch on origin. In history, use **Отправить ветку (push)** to publish a queue’s verified commits manually without restarting agents. No force push, automatic PR, merge or release.
 5. Click **Запустить выбранные**. During a run you can edit the next draft. The current run keeps a separate snapshot. When planning is enabled, the complete focused plan is saved in the run report and passed to the developer in a new session.
 
+OpenCode v2 automatically forks a just-completed planning session for the first development step. The developer inherits the task, plan and earlier reads, then receives the developer instructions and check menu. Review remains independent. History shows the source session and first-step cache counters. For OpenCode 2.6.6, planning and development share the build agent's system prompt and tool schemas. Planning still runs in a separate process with a deny policy for all edits. Review keeps the plan agent. Other versions keep separate agents. The percentage shown for the first development step is the reported cache read count divided by all input tokens, including cache writes. Reusing the conversation does not guarantee a cache hit. Older clients, interrupted tasks and incompatible settings use the existing workflow. If the planning session is missing or exceeds the context window, the runner retries once with the full task and plan in a fresh session.
+
 ## CLI
 
 Save a private configuration outside the checkout. Replace the repository path, branch, model and check commands with your own.
@@ -58,6 +60,8 @@ npm run queue -- retry RUN_ID 1 filter
 The queue number starts at 1. Run `npm test` to exercise the scheduler, mock agent and temporary Git repositories without a model.
 
 ## What happens during a run
+
+Build and fix sessions verify affected behavior and leave full review to the independent reviewer. Build and fix sessions cannot request the project skill `code-review-and-quality` via the skill tool. This does not prevent ordinary file reads. The local report lists each OpenCode call, token usage, longest timed step and activity since its last successful edit. Step times include tool activity. Compaction counts are session snapshots and may overlap across calls. No timer stops a developer for investigating a risk.
 
 One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. The reviewer receives the whole diff when the estimated prompt fits. Multipart reviews require approval of every part and a final cross-component review. Check failures can reuse the developer session. Review corrections start in a dedicated session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retries reuse saved work and validate the Git tree before reusing completed checks or reviews. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
 
@@ -251,7 +255,12 @@ queue names and task headings. Resuming a run preserves its saved branch.
 
 Review corrections start in a dedicated developer session on the existing
 worktree. They retain the original requirements, profile constraints and
-required findings. The full plan stays available to the reviewer. After edits,
+required findings. Within the input budget, QAgent includes changed paths,
+the current patch for files cited by the reviewer and the developer summary.
+The runner reads the patch from Git, so the agent needs no shell or external
+directory access. The review receives the measured full diff length and files
+changed by the latest formatting pass. Explicit task constraints still apply.
+The full plan stays available to the reviewer. After edits,
 the runner verifies the new tree and requests review again. Check failures
 continue through the normal diagnostic workflow.
 
