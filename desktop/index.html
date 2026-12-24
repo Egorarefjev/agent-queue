@@ -9,12 +9,15 @@
 </head><body>
 <header class="topbar">
   <strong>Agent Queue</strong>
-  <nav aria-label="Разделы"><button id="editor-tab" aria-pressed="true">Очереди</button><button id="live-tab" aria-pressed="false">Текущий запуск</button><button id="history" aria-pressed="false">История</button></nav>
+  <nav aria-label="Разделы"><button id="editor-tab" aria-pressed="true">Очереди</button><button id="live-tab" aria-pressed="false">Текущий запуск</button><button id="history" aria-pressed="false">История</button><button id="settings-tab" aria-pressed="false">Настройки</button></nav>
   <span id="state" role="status">Готов к работе</span>
 </header>
 <div class="layout" id="layout">
-<aside id="settings">
-  <div class="section-heading"><h2 id="settings-title">Настройки по умолчанию</h2><button id="import-config">Импорт JSON</button></div>
+<main>
+  <div id="error" role="alert" hidden></div>
+  <section id="waiting" aria-live="polite" hidden></section>
+<section id="settings" hidden>
+  <div class="section-heading"><h1 id="settings-title">Настройки по умолчанию</h1><button id="import-config">Импорт JSON</button></div>
   <div class="settings-group">
     <h3>Отчёты</h3>
     <label for="reportDirectory">Папка отчётов</label>
@@ -33,11 +36,11 @@
     <details>
       <summary id="prompt-summary">Инструкции для модели</summary>
       <p class="hint">Дополняют задачу и правила QAgent. Можно оставить пустыми.</p>
-      <label>Для всех ролей<textarea rows="3" id="instructions" placeholder="Общие правила проекта"></textarea></label>
-      <label>Планировщик<textarea rows="3" id="planPrompt" placeholder="Что изучить перед разработкой"></textarea></label>
-      <label>Разработчик<textarea rows="3" id="buildPrompt" placeholder="Как вносить изменения"></textarea></label>
-      <label>Исправления<textarea rows="3" id="fixPrompt" placeholder="Как исправлять ошибки проверок и замечания ревью"></textarea></label>
-      <label>Ревьюер<textarea rows="3" id="reviewPrompt" placeholder="Что проверить в изменениях"></textarea></label>
+      <label>Для всех ролей<textarea rows="7" id="instructions" placeholder="Общие правила проекта"></textarea></label>
+      <label>Планировщик<textarea rows="7" id="planPrompt" placeholder="Что изучить перед разработкой"></textarea></label>
+      <label>Разработчик<textarea rows="7" id="buildPrompt" placeholder="Как вносить изменения"></textarea></label>
+      <label>Исправления<textarea rows="7" id="fixPrompt" placeholder="Как исправлять ошибки проверок и замечания ревью"></textarea></label>
+      <label>Ревьюер<textarea rows="7" id="reviewPrompt" placeholder="Что проверить в изменениях"></textarea></label>
     </details>
   </div>
   <div class="settings-group">
@@ -80,11 +83,11 @@
     <label class="checkbox"><input type="checkbox" id="push"> Автоматически отправлять коммиты в ветки queue/*</label>
   </div>
   <div class="save-panel"><span id="save-status" role="status">Загрузка настроек…</span><button id="save">Сохранить черновик</button></div>
-</aside>
-<main>
-  <div id="error" role="alert" hidden></div>
+</section>
   <div id="editor">
     <div class="section-heading"><div><h1>Очереди задач</h1><p id="queue-count" class="hint"></p></div><div class="queue-actions compact-actions"><button id="collapse-all">Свернуть все</button><button id="expand-all">Развернуть все</button><button id="add">+ Очередь</button></div></div>
+    <button id="old-completed" hidden>Убрать ранее выполненные очереди</button>
+    <p class="hint" id="empty-queues" hidden>Нет очередей. Создайте новую или верните выполненную из истории.</p>
     <div id="queues"></div>
   </div>
   <section id="monitor" hidden></section>

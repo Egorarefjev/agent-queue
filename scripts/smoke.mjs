@@ -39,6 +39,9 @@ async function smoke() {
       const byId = id=>document.getElementById(id)
       const wait = async predicate => {while(!await predicate()) await new Promise(resolve=>setTimeout(resolve,25))}
       await wait(()=>document.querySelector('article'))
+      if(!byId('settings').hidden) throw Error('Settings visible in editor')
+      byId('settings-tab').click()
+      if(byId('settings').hidden || !byId('editor').hidden || !byId('monitor').hidden) throw Error('Settings tab did not open')
       byId('import-config').click()
       await wait(()=>byId('model').value==='test/model')
       byId('contextLimit').value='262144'; byId('contextLimit').dispatchEvent(new Event('input'))
@@ -49,6 +52,8 @@ async function smoke() {
       const work = byId('workDirectory')
       if (!work.value.endsWith('worktrees')) throw Error('Missing default worktree folder')
       work.value=byId('repo').value+'/custom-worktrees'; work.dispatchEvent(new Event('input'))
+      byId('editor-tab').click()
+      if(!byId('settings').hidden || byId('editor').hidden) throw Error('Editor tab did not reopen')
       const queue = document.querySelector('article')
       const name = queue.querySelector('.queue-heading input:not([type=checkbox])')
       name.value='Night'; name.dispatchEvent(new Event('input'))
@@ -190,9 +195,9 @@ async function smoke() {
       const prompts=settingsDialog.querySelector('details')
       prompts.open=true
       prompts.querySelector('button').click()
-      const fieldsInDialog=prompts.querySelectorAll('textarea')
-      if(fieldsInDialog[2].value!=='Build guidance') throw Error('Profile prompts not loaded')
-      fieldsInDialog[3].value='Custom review'
+      const promptField=name=>prompts.querySelector('textarea[name='+name+']')
+      if(promptField('buildPrompt').value!=='Build guidance') throw Error('Profile prompts not loaded')
+      promptField('reviewPrompt').value='Custom review'
       byId('run-settings-save').click()
       await wait(()=>!settingsDialog.open)
       const updated=(await window.queue.call('history')).find(r=>r.id==='12345678-1234-1234-1234-123456789abc')

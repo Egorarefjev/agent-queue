@@ -83,11 +83,11 @@ export function prepare(config) {
   const defaults = queues.some(q=>!q.settings) ? prepareSettings(config) : {}
   return structuredClone({
     id, createdAt:Date.now(), reportDirectory, ...defaults, chain: chain === true,
-    queues: queues.map(({name, tasks, profile, settings}, i) => {
+    queues: queues.map(({name, tasks, profile, settings, draftId}, i) => {
       const run = createRun(tasks)
       if (!name?.trim() || tasks.some(t => !t.prompt?.trim())) throw Error('Missing name or prompt')
       return {
-        name, ...(settings ? {profile, settings:prepareSettings(settings)} : {}), branch: queueBranch(name,tasks[0],id,i),
+        ...(draftId ? {draftId} : {}), name, ...(settings ? {profile, settings:prepareSettings(settings)} : {}), branch: queueBranch(name,tasks[0],id,i),
         tasks: run.map((t, j) => ({...t, prompt: tasks[j].prompt, calls: [], results: []})),
       }
     }),

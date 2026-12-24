@@ -1,3 +1,4 @@
+import { RunSeries } from '../src/run-series.js'
 import { app, BrowserWindow, dialog, ipcMain, clipboard, shell } from 'electron'
 import { join, dirname } from 'node:path'
 import fs from 'node:fs'
@@ -16,26 +17,15 @@ const root = join(homedir(), '.agent-queue')
 const draft = join(root,'draft.json')
 const profiles = join(root,'profiles.json')
 const file = id => join(root,id + '.json')
-let window, active, pushing=false
-
-async function start(id, retry, format) {
-  if (active||pushing) throw Error('A run is already active')
-  do {
-    const controller = new AbortController()
-    active = {id,controller}
-    try {
-      const result = await executeRun(root,id,{
-        signal:controller.signal, retry, format,
-        notify:run => window.webContents.send('progress', run),
-      })
-      if (!result.skipped) break
-      retry = undefined
-    } catch (e) {
-      if (controller.signal.reason !== 'pause') throw e
-      break
-    } finally { active = null }
-  } while (true)
-}
+let window, pushing=false
+const persist = run => save(file(run.id),run)
+const series = new RunSeries(
+  (id, options) => executeRun(root, id, {
+    ...options, notify: run => window.webContents.send('progress', run),
+  }),
+  persist,
+  waiting => window.webContents.send('waiting', waiting),
+)
 
 export const ready = app.whenReady().then(async () => {
   fs.mkdirSync(root,{recursive:true})
@@ -46,7 +36,7 @@ export const ready = app.whenReady().then(async () => {
   window.webContents.setWindowOpenHandler(() => ({action:'deny'}))
   window.webContents.on('will-navigate', e => e.preventDefault())
   window.on('close', e => {
-    if (active||pushing) {
+    if (series.active||pushing) {
       e.preventDefault()
       dialog.showErrorBox('Agent Queue',pushing?'Wait for push to finish.':'Pause the run before closing.')
     }
@@ -59,7 +49,7 @@ export const ready = app.whenReady().then(async () => {
     if (['copy-pr-description','copy-report','open-reports','push-queue'].includes(action)) {
       if(typeof data?.id!=='string'||!/^[a-f0-9-]{36}$/.test(data.id)) throw Error('Invalid run ID')
       if(action==='push-queue') {
-        if(active) throw Error('A run is already active')
+        if(series.active) throw Error('A run is already active')
         pushing=true
         try {return await pushQueue(root,data.id,data.queue)}
         finally {pushing=false}
@@ -105,23 +95,26 @@ export const ready = app.whenReady().then(async () => {
       return run
     }
     if (action === 'delete-history') {
-      if (active||pushing) throw Error('A run is already active')
+      if (series.active||pushing) throw Error('A run is already active')
       if (typeof data !== 'string' || !/^[a-f0-9-]{36}$/.test(data)) throw Error('Invalid run ID')
       const release = await acquireRunLock(root)
       try { fs.unlinkSync(file(data)); removeRunSettings(root,data); return true }
       finally { await release() }
     }
     if (action === 'pause' || action === 'skip') {
-      if (active?.id === data.id) active.controller.abort(action)
+      if (series.active?.id === data.id) series.active.controller.abort(action)
       return
     }
+    if (action === 'enqueue') return series.enqueue(data.after, prepare(data.config))
+    if (action === 'cancel-waiting') return series.cancel(data)
     if (action === 'start') {
-      if (active||pushing) throw Error('A run is already active')
+      if (series.active||pushing) throw Error('A run is already active')
       const run = prepare(data)
-      save(file(run.id),run)
-      return start(run.id)
+      persist(run)
+      return series.start(run.id)
     }
-    if (action === 'resume') return start(data.id,data.retry,data.format)
+    if (action === 'resume' && pushing) throw Error('A push is already active')
+    if (action === 'resume') return series.start(data.id,data.retry,data.format)
   })
   await window.loadFile(join(import.meta.dirname,'index.html'))
 })
