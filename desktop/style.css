@@ -18,8 +18,15 @@ nav{display:flex;gap:4px}
 nav button{background:transparent;border-color:transparent;color:var(--muted)}
 nav button[aria-pressed=true]{background:var(--surface);border-color:var(--border);color:var(--text)}
 #state{text-align:right;color:var(--muted);font-size:13px}
-.layout{display:grid;grid-template-columns:minmax(290px,340px) minmax(0,1fr);height:calc(100vh - 60px)}
-aside{background:var(--panel);border-right:1px solid var(--border);padding:20px;overflow:auto;display:flex;flex-direction:column;gap:14px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr);height:calc(100vh - 60px)}
+#settings{width:min(100%,1120px);margin:0 auto;display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#settings>:is(.section-heading,.save-panel),#settings .settings-group:has(details,#checks){grid-column:1/-1}
+#settings label{font-size:14px}
+#settings h3,#settings summary{font-size:17px;color:var(--text)}
+#settings .settings-group{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:20px;min-width:0}
+#settings textarea{font:14px/1.6 monospace}
+#settings .section-heading{flex-wrap:wrap;overflow-wrap:anywhere}
+@media(max-width:960px){#settings{grid-template-columns:minmax(0,1fr)}.topbar strong{font-size:15px}nav button{padding:8px}}
 main{padding:24px 28px 0;overflow:auto;display:flex;flex-direction:column;gap:16px;min-width:0}
 #editor,#monitor{flex:1}
 h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:-.5px}h2{font-size:17px}h3{font-size:13px;color:var(--muted);font-weight:650}
@@ -32,10 +39,10 @@ input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;flex-shri
 textarea{resize:vertical;line-height:1.55}
 label{display:block;color:var(--muted);font-size:12px;margin:9px 0 4px}
 .checkbox{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text);margin:8px 0}
-.settings-group{border-top:1px solid var(--border);padding-top:12px}
+
 .hint,small{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .hint{margin:6px 0 10px}
-.save-panel{margin-top:auto;position:sticky;bottom:-20px;background:var(--panel);border-top:1px solid var(--border);padding:12px 0;gap:8px}
+.save-panel{margin-top:auto;position:sticky;bottom:0;background:var(--panel);border-top:1px solid var(--border);padding:12px 16px;gap:8px}
 #save-status{max-width:65%;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 article,.report-card{border:1px solid var(--border);border-radius:10px;background:var(--panel);margin:16px 0;padding:16px}
 .queue-heading input:not([type=checkbox]){background:transparent;font-size:17px;font-weight:650;margin:0}
@@ -59,7 +66,7 @@ article,.report-card{border:1px solid var(--border);border-radius:10px;backgroun
 .report-card details{padding:8px 12px;margin:8px 0;border:1px solid var(--border);border-radius:6px}
 .report-card summary{cursor:pointer}
 .report-card button{margin:6px 6px 6px 0}
-@media(max-width:900px){.layout{grid-template-columns:290px minmax(0,1fr)}aside{padding:15px}main{padding:16px 16px 0}.task-head{grid-template-columns:1fr auto}.task-head label:nth-child(2){grid-column:1/-1;grid-row:2}.queue-heading{flex-wrap:wrap}.topbar{padding:0 15px}}
+@media(max-width:900px){main{padding:16px 16px 0}.task-head{grid-template-columns:1fr auto}.task-head label:nth-child(2){grid-column:1/-1;grid-row:2}.queue-heading{flex-wrap:wrap}.topbar{padding:0 15px}}
 .compact-actions{justify-content:flex-end;padding:0;gap:6px}
 .task-error:empty{display:none}
 .progress-caption,.task-status,.call-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -106,7 +113,7 @@ select{font:inherit;color:inherit;width:100%;margin-top:5px;border:1px solid var
 .phase-format{background:#9ed1c8}
 
 /* Run monitoring is independent of the queue editor. */
-.layout.monitor-layout{grid-template-columns:minmax(0,1fr)}
+
 .monitor-layout main{padding:24px clamp(16px,4vw,48px)}
 #monitor{width:100%;max-width:1440px;margin:0 auto}
 .report-card{padding:24px;margin-top:12px}

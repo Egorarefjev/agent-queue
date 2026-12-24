@@ -10,7 +10,8 @@ export async function acquireRunLock(root) {
     // Abstract sockets are Linux-only and may be denied in sandboxes.
     // Use a file-backed OS lock, released even after SIGKILL. No stale PID cleanup.
     const {DatabaseSync}=await import('node:sqlite')
-    const lock=new DatabaseSync(join(root,'runner.lock.sqlite'))
+    // Briefly wait for simultaneous readers to release their shared locks during promotion.
+    const lock=new DatabaseSync(join(root,'runner.lock.sqlite'), {timeout:100})
     try {lock.exec('BEGIN EXCLUSIVE')}
     catch(error) {
       lock.close()
