@@ -1,4 +1,4 @@
-import { completedMatch, dependencies, restoreQueue } from './draft-queues.js'
+let completedMatch, dependencies, restoreQueue
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
 const promptFields=['instructions','planPrompt','buildPrompt','fixPrompt','reviewPrompt']
@@ -930,7 +930,8 @@ $('start').onclick = async () => {
   } catch(error) { showError(error) }
 }
 for (const key of [...fields,'chain']) $(key).addEventListener('input',changed)
-call('load').then(async data=>{
+Promise.all([call('load'),import('./draft-queues.js')]).then(async ([data,helpers])=>{
+  ;({completedMatch, dependencies, restoreQueue}=helpers)
   if (data) {
     queues = Array.isArray(data.queues) ? data.queues : []
     $('old-completed').hidden=!queues.some(q=>!q.draftId&&q.name)
