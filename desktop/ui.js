@@ -1,3 +1,4 @@
+import { completedMatch, dependencies, restoreQueue } from './draft-queues.js'
 const $ = id => document.getElementById(id)
 const { call, listen } = window.queue
 const promptFields=['instructions','planPrompt','buildPrompt','fixPrompt','reviewPrompt']
@@ -111,8 +112,31 @@ function changed() {
   refreshValidation()
   void saveDraft()
 }
-function dependencies(task) {
-  return task.after.split(',').map(x=>x.trim()).filter(Boolean)
+function removeCompleted(completed) {
+  let removed=false
+  for(let i=queues.length-1;i>=0;i--) {
+    const draft=queues[i]
+    if(!completed.some(q=>completedMatch(draft,q,settingsFor(draft)))) continue
+    queues.splice(i,1)
+    $('queues').children[i].remove()
+    removed=true
+  }
+  if(removed) {
+    $('empty-queues').hidden=queues.length>0
+    refreshValidation()
+    void saveDraft()
+  }
+}
+$('old-completed').onclick=async()=>{
+  try {
+    const completed=(await call('history')).flatMap(run=>run.queues.filter(q=>!q.draftId))
+    const matches=queues.filter(d=>!d.draftId&&completed.some(q=>completedMatch(d,q,settingsFor(d))))
+    if(!matches.length) return alert('Совпадений с выполненными очередями нет.')
+    if(confirm('Убрать из редактора очереди, совпадающие с историей?\n'+matches.map(q=>q.name).join('\n'))) {
+      removeCompleted(completed)
+      $('old-completed').hidden=true
+    }
+  } catch(error) { showError(error) }
 }
 function refreshValidation() {
   const defaults=queues.filter(q=>!q.profile).map(q=>q.name||'Без названия')
@@ -153,6 +177,7 @@ function edit(parent, obj, key, label, tag = 'input', update) {
   return field
 }
 function draw() {
+  $('empty-queues').hidden=queues.length>0
   $('queues').replaceChildren()
   for (const q of queues) {
     const card = item($('queues'),'article')
@@ -185,7 +210,7 @@ function draw() {
       }
       q.profile=profile.value;changed()
     }
-    button(assignment,'Настройки',()=>selectProfile(q.profile??''))
+    button(assignment,'Настройки',()=>{if(selectProfile(q.profile??'')) switchView('settings')})
     item(assignment,'small').className='queue-repo'
     item(card,'p').className = 'task-error'
     const body = item(card,'div'); body.hidden = !!q.collapsed
@@ -239,18 +264,21 @@ function selected() {
     const settings=settingsFor(q)
     if(!settings) throw Error('Назначенный профиль не найден: '+q.profile)
     const {queues:ignored,chain,reportDirectory,...values}=parsedSettings({...defaultSettings,...settings})
-    return {name:q.name,profile:q.profile||null,settings:values,tasks:q.tasks.map(t=>({id:t.id.trim(),prompt:t.prompt,needs:dependencies(t)}))}
+    q.draftId??=crypto.randomUUID()
+    return {draftId:q.draftId,name:q.name,profile:q.profile||null,settings:values,tasks:q.tasks.map(t=>({id:t.id.trim(),prompt:t.prompt,needs:dependencies(t)}))}
   })}
 }
 let historyRuns=[], selectedHistoryId=null, timerRenderers=[]
 function switchView(view) {
   currentView=view
-  if(view==='editor') timerRenderers=[]
+  if(view==='editor'||view==='settings') timerRenderers=[]
+  document.querySelector('main').scrollTop=0
   const editing=view==='editor'
   $('editor').hidden=!editing
-  $('settings').hidden=!editing
+  $('settings').hidden=view!=='settings'
+  $('settings-tab').setAttribute('aria-pressed',String(view==='settings'))
   $('run-bar').hidden=!editing
-  $('monitor').hidden=editing
+  $('monitor').hidden=editing||view==='settings'
   $('layout').classList.toggle('monitor-layout',!editing)
   $('editor-tab').setAttribute('aria-pressed',String(editing))
   $('live-tab').setAttribute('aria-pressed',String(view==='live'))
@@ -575,6 +603,13 @@ function report(run,live) {
     const settings={...run,...q.settings}
     const meta=item(group,'div');meta.className='queue-profile'
     item(meta,'small',(q.profile??'Настройки по умолчанию')+' · '+settings.repo+' · '+settings.model)
+    if(!live&&q.tasks.every(t=>t.state==='completed')) button(meta,'Вернуть в очереди',()=>{
+      queues.push(restoreQueue(q))
+      draw()
+      changed()
+      switchView('editor')
+      $('queues').lastElementChild.scrollIntoView()
+    })
     button(meta,'Настройки запуска',()=>editRunSettings(run,i))
     if(q.tasks.some(t=>t.state==='completed')) button(meta,'Копировать описание PR',async()=>{
       await call('copy-pr-description',{id:run.id,queue:i});copyFeedback('Описание PR скопировано')
@@ -764,7 +799,7 @@ async function launch(action,data) {
   } finally {
     busy=false;$('start').disabled=false
     $('start').textContent='Запустить выбранные'
-    if(currentView!=='editor'){
+    if(currentView==='live'||currentView==='history'){
       selectedHistoryId=latestRun?.id??data.id??null
       await historyView()
     }
@@ -772,6 +807,7 @@ async function launch(action,data) {
 }
 listen(run=>{
   latestRun=run
+  removeCompleted(run.queues.filter(q=>q.draftId&&q.tasks.every(t=>t.state==='completed')))
   if(busy) {
     $('start').textContent='Запустить следом'
     $('start').disabled=false
@@ -877,6 +913,7 @@ $('npm-checks').onclick = () => {
 $('save').onclick = async () => { if (await saveDraft()) $('save-status').textContent = 'Сохранено' }
 $('history').onclick = () => {selectedHistoryId=null;return historyView()}
 $('live-tab').onclick = liveView
+$('settings-tab').onclick = () => switchView('settings')
 $('editor-tab').onclick = () => switchView('editor')
 $('start').onclick = async () => {
   try {
@@ -887,6 +924,7 @@ $('start').onclick = async () => {
     const names=config.queues.map(q=>q.name).join(', ')
     if(!names) throw Error('Выберите очереди')
     if(!confirm('Добавить в конец списка: '+names+'?\nГруппа начнёт работу после успешного завершения предыдущих групп, со своих исходных веток. Проверьте, что текущие очереди не отмечены повторно.')) return
+    if(!await saveDraft()) throw Error('Не удалось сохранить черновик')
     await call('enqueue',{after,config})
     liveView()
   } catch(error) { showError(error) }
@@ -895,6 +933,7 @@ for (const key of [...fields,'chain']) $(key).addEventListener('input',changed)
 call('load').then(async data=>{
   if (data) {
     queues = Array.isArray(data.queues) ? data.queues : []
+    $('old-completed').hidden=!queues.some(q=>!q.draftId&&q.name)
     for (const key of [...fields,'chain']) {
       if (data[key]!==undefined) $(key)[$(key).type==='checkbox'?'checked':'value'] = data[key]
     }
