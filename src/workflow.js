@@ -10,7 +10,7 @@ import { reloadModel } from './polystrata.js'
 import { checkDiagnostics, diagnostic, recordJournal } from './journal.js'
 import { fixDecision, estimateTokens, inputBudget } from './context.js'
 import { startPhase } from './telemetry.js'
-import { reviewTask } from './recheck.js'
+import { clarifyReview, reviewTask } from './recheck.js'
 
 export async function develop(ctx, agent = opencode) {
   const {task, queue, signal, save, verifyExisting=false, refresh=()=>ctx.run} = ctx
@@ -155,8 +155,6 @@ export async function develop(ctx, agent = opencode) {
     if(!issue) phase('verify')
     const tree = snapshot(task.work, task.base,{checkWhitespace:false})
     issue ||= dependencyIssue(task.work,task.base,tree)
-    const previous=rejected.get(tree+verificationKey(verification))
-    if(!issue && previous) return {tree,previous}
     if(reuse && tree!==task.verified.tree) return {restart:true}
     if(!issue) {
       try {git(task.work,'diff','--check',task.base,tree)}
@@ -215,7 +213,7 @@ export async function develop(ctx, agent = opencode) {
   const buildInstructions=checks=>'\nImplement in place. Start editing once the relevant contracts are clear. The runner executes configured checks after your summary. To request a check reply only CHECK <index>. ' + JSON.stringify(checks) + '. Otherwise summarize your changes.'
   let prompt = brief + plan + formatNotice + resume + buildInstructions(menu)
   const seen = new Set()
-  let previousFailure, retriedStall=false
+  let previousFailure, lastCorrection, retriedStall=false
   const requests = new Set()
   const syntaxChecks = new Set()
   const requestCounts = new Map()
@@ -263,6 +261,7 @@ export async function develop(ctx, agent = opencode) {
       }
       if(role==='fix') task.fixAttempts=(task.fixAttempts??0)+1
       const summary=diagnostic(answer,Infinity)
+      lastCorrection=role==='fix' && reviewIssue ? summary : undefined
       task.summary=reviewIssue&&task.summary ? task.summary+'\n'+summary : summary
       task.implementationReady=true
       save()
@@ -274,15 +273,26 @@ export async function develop(ctx, agent = opencode) {
     const {tree}=result
     let {issue}=result
     const fromReview=!issue
-    if(result.previous) issue=result.previous
-    else if (!issue) {
-      const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
+    const attemptKey=tree+verificationKey(verification)
+    const previous=rejected.get(attemptKey)
+    const stalled=seen.has(attemptKey)
+    const stopRetry=stalled && (retriedStall || previousFailure!==attemptKey)
+    if (!issue) {
       const reviewer=refresh()
-      if(verificationKey(verification)!==verificationKey(reviewer)) {verifyOnly=true;continue}
-      const evidence='Full diff length in characters: '+diff.length+'. Files rewritten by the configured formatter: '+JSON.stringify(task.formattedFiles??[])
-      issue=await reviewTask({requirements:brief,run:reviewer,task,tree,diff,brief:brief+reviewPlan,evidence,save,
-        current:()=>verificationKey(reviewer)===verificationKey(refresh()),
-        ask:(role,prompt,session,mode)=>ask(role,prompt,reviewer,false,session,mode)})
+      const current=()=>verificationKey(verification)===verificationKey(refresh())
+      if(!current()) {verifyOnly=true;continue}
+      const options={requirements:brief,run:reviewer,task,tree,save,current,
+        ask:(role,prompt,session,mode)=>ask(role,prompt,reviewer,false,session,mode)}
+      if(previous) {
+        if(stopRetry || lastCorrection===undefined)
+          throw Error('No progress or repeated changes')
+        issue=await clarifyReview({...options,findings:previous,report:lastCorrection})
+        if(tree!==snapshot(task.work,task.base,{checkWhitespace:false})) throw Error('Files changed during review')
+      } else {
+        const diff = git(task.work,'diff','--no-ext-diff','--no-textconv',task.base,tree)
+        const evidence='Full diff length in characters: '+diff.length+'. Files rewritten by the configured formatter: '+JSON.stringify(task.formattedFiles??[])
+        issue=await reviewTask({...options,diff,brief:brief+reviewPlan,evidence})
+      }
       if(issue===null) {verifyOnly=true;continue}
       if(!issue && verificationKey(verification)===verificationKey(refresh())) {
         delete task.pendingReview
@@ -293,15 +303,20 @@ export async function develop(ctx, agent = opencode) {
     if(verificationKey(verification)!==verificationKey(refresh())) {verifyOnly=true;continue}
     delete task.verified
     // Keep the last review across failed checks and pauses until replaced or approved.
-    if(fromReview) task.pendingReview=reviewIssue=issue
+    if(fromReview) {
+      task.pendingReview=reviewIssue=issue
+      if(previous && task.recheck) task.recheck.findings=issue
+    }
     task.lastIssue={at:Date.now(),phase:task.phase,message:diagnostic(issue,Infinity)}
     save()
-    const attemptKey=tree+verificationKey(verification)
-    if(fromReview) rejected.set(attemptKey,issue)
-    const stalled=seen.has(attemptKey)
+    if(fromReview) {
+      // Full reviews may have condensed the findings for the developer.
+      const findings=task.recheck?.tree===tree ? task.recheck.findings : issue
+      rejected.set(attemptKey,findings)
+    }
     if(stalled) {
       // Retry an unchanged result once, never an A -> B -> A cycle.
-      if(retriedStall || previousFailure!==attemptKey) throw Error('No progress or repeated changes')
+      if(stopRetry) throw Error('No progress or repeated changes')
       if((task.fixAttempts??0)>=(verification.maxFixAttempts??3)) throw Error('Fix budget exhausted')
       retriedStall=true
       task.session=null
