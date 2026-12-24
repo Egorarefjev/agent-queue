@@ -50,6 +50,7 @@ export async function executeRun(root, id, {signal = new AbortController().signa
     const save = () => { run.updatedAt = Date.now(); write(file,run); notify?.(runView(root,run)) }
     report = () => updateReport(root,run,save)
     if(format!==undefined) for (const i of run.queues.keys()) updateRunSettings(root,id,i,{format})
+    notify?.(runView(root,run))
     const preflightFailures=[]
     for (const [i,queue] of run.queues.entries()) {
       signal.throwIfAborted()

@@ -725,6 +725,20 @@ function liveView(){
   switchView('live')
   renderRuns()
 }
+window.queue.waiting(groups=>{
+  const list=$('waiting')
+  list.replaceChildren()
+  list.hidden=!groups.length
+  if(!groups.length) return
+  item(list,'strong','Следующие запуски')
+  groups.forEach(({id,names},index)=>{
+    const row=item(list,'div')
+    row.className='run-actions'
+    item(row,'span',(index+1)+'. '+names.join(', '))
+    button(row,'Убрать',()=>call('cancel-waiting',id))
+  })
+  item(list,'p','Пауза, ошибка запуска или незавершённые задачи отменят оставшиеся запуски.').className='hint'
+})
 async function launch(action,data) {
   if(busy) return
   clearError()
@@ -742,13 +756,14 @@ async function launch(action,data) {
   $('state').textContent='Выполняется'
   liveView()
   try {
-    await call(action,data)
-    $('state').textContent='Запуск остановлен'
+    const cancelled=await call(action,data)
+    $('state').textContent=cancelled?'Автозапуск отменён для групп: '+cancelled:'Запуск остановлен'
   } catch(error) {
     $('state').textContent='Ошибка запуска'
     showError(error)
   } finally {
     busy=false;$('start').disabled=false
+    $('start').textContent='Запустить выбранные'
     if(currentView!=='editor'){
       selectedHistoryId=latestRun?.id??data.id??null
       await historyView()
@@ -757,6 +772,10 @@ async function launch(action,data) {
 }
 listen(run=>{
   latestRun=run
+  if(busy) {
+    $('start').textContent='Запустить следом'
+    $('start').disabled=false
+  }
   if(currentView==='live') renderRuns()
   else if(currentView==='history') {
     const i=historyRuns.findIndex(r=>r.id===run.id)
@@ -860,8 +879,17 @@ $('history').onclick = () => {selectedHistoryId=null;return historyView()}
 $('live-tab').onclick = liveView
 $('editor-tab').onclick = () => switchView('editor')
 $('start').onclick = async () => {
-  if (busy) return
-  try { await launch('start',selected()) } catch(error) { showError(error) }
+  try {
+    const config=selected()
+    if(!busy) return await launch('start',config)
+    clearError()
+    const after=latestRun.id
+    const names=config.queues.map(q=>q.name).join(', ')
+    if(!names) throw Error('Выберите очереди')
+    if(!confirm('Добавить в конец списка: '+names+'?\nГруппа начнёт работу после успешного завершения предыдущих групп, со своих исходных веток. Проверьте, что текущие очереди не отмечены повторно.')) return
+    await call('enqueue',{after,config})
+    liveView()
+  } catch(error) { showError(error) }
 }
 for (const key of [...fields,'chain']) $(key).addEventListener('input',changed)
 call('load').then(async data=>{
