@@ -155,6 +155,9 @@ export async function develop(ctx, agent = opencode) {
     if(!issue) phase('verify')
     const tree = snapshot(task.work, task.base,{checkWhitespace:false})
     issue ||= dependencyIssue(task.work,task.base,tree)
+    // Once clarification is exhausted, another identical snapshot cannot advance.
+    if(!issue && retriedStall && rejected.has(tree+verificationKey(verification)))
+      throw Error('No progress or repeated changes')
     if(reuse && tree!==task.verified.tree) return {restart:true}
     if(!issue) {
       try {git(task.work,'diff','--check',task.base,tree)}
