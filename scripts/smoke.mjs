@@ -195,9 +195,9 @@ async function smoke() {
       const prompts=settingsDialog.querySelector('details')
       prompts.open=true
       prompts.querySelector('button').click()
-      const fieldsInDialog=prompts.querySelectorAll('textarea')
-      if(fieldsInDialog[2].value!=='Build guidance') throw Error('Profile prompts not loaded')
-      fieldsInDialog[3].value='Custom review'
+      const promptField=name=>prompts.querySelector('textarea[name='+name+']')
+      if(promptField('buildPrompt').value!=='Build guidance') throw Error('Profile prompts not loaded')
+      promptField('reviewPrompt').value='Custom review'
       byId('run-settings-save').click()
       await wait(()=>!settingsDialog.open)
       const updated=(await window.queue.call('history')).find(r=>r.id==='12345678-1234-1234-1234-123456789abc')

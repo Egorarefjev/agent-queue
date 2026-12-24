@@ -725,7 +725,7 @@ function editRunSettings(run,index) {
   })
   for(const key of [...promptFields,...liveFields]) {
     const source=$(key), label=item(promptFields.includes(key)?prompts:body,'label',[...source.closest('label').childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim())
-    const input=source.cloneNode(false);input.removeAttribute('id');label.append(input)
+    const input=source.cloneNode(false);input.removeAttribute('id');input.name=key;label.append(input)
     const value=key==='contextLimit'&&Object.hasOwn(settings,'explicitContext')?settings.explicitContext:settings[key]
     if(input.type==='checkbox')input.checked=!!value
     else input.value=commandFields.includes(key)?(value??[]).map(cmd=>JSON.stringify(cmd)).join('\n'):value??(key==='contextLimit'?'':defaultSettings[key]??'')
