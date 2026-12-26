@@ -25,7 +25,6 @@ const marker=/-----BEGIN [^-\r\n]*(?:PRIVATE KEY|CERTIFICATE)-----|\bBearer\s+\S
 const uri=/([a-z][\w+.-]{0,20}:\/\/)[^\s/@:]*:[^\s/@]+@/gi
 const field=/(?:password|passwd|passphrase|pwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|authorization)/i
 const assignment=new RegExp('('+field.source+')\\s*["\']?\\s*[:=]\\s*[^\\r\\n]+','gi')
-const opaque=/\b(?=[\w+-]*\d)(?=[\w+-]*[a-zA-Z])[\w+-]{32,}={0,2}\b/
 const placeholder=/^(?:|<[^<>\s]+>|\$\{\w+\}|(?:your|example|dummy|sample|demo|fake|test|replace|change|not)[_-][\w.-]+|changeme|change-me|example|dummy|test|demo|placeholder|x{3,})$/i
 
 export function redact(value) {
@@ -36,29 +35,38 @@ export function redact(value) {
     .replace(assignment,'$1=[redacted]')
 }
 
-export function validateTemplate(file,text) {
-  const fail=()=>{throw Error('Blocked '+file+': potential secret or invalid template. Use empty values or placeholders.')}
-  if(/[\0\uFFFD]/.test(text) || text.match(marker)) fail()
-  // Only explicit demo credentials on loopback may appear in URL examples.
-  for(const match of text.matchAll(uri)) {
-    const password=match[0].slice(match[1].length,-1).split(':').slice(1).join(':')
-    const host=text.slice(match.index+match[0].length)
-    if(!/^(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/\s]|$)/i.test(host) ||
-      !(placeholder.test(password) || /^[a-z]+[-_]local[-_][a-z]+$/i.test(password))) fail()
-  }
-  for(const raw of text.split(/\r?\n/)) {
+// Look for credential assignments, including examples inside comments and JSON.
+// UUIDs, checksums and other identifiers are not secrets just because of length.
+const credential=/(?:^|[^\w.-])([\w.-]+)(?=(?:["']?\s*[:=])\s*("[^"]*"|'[^']*'|\$\{\w+\}|[^\s,}\]]*))/g
+const credentialName=new RegExp(field.source+'(?:[_-](?:value|hash|base64|key))?$','i')
+
+export function validateTemplate(file,text,source='worktree') {
+  for(const [index,raw] of text.split(/\r?\n/).entries()) {
+    function fail(reason) {
+      throw Error('Blocked '+file+':'+(index+1)+' ('+source+'): '+reason)
+    }
+    if(/[\0\uFFFD]/.test(raw)) fail('invalid text encoding')
+    if(raw.match(marker)) fail('private key, certificate or token marker')
+    for(const match of raw.matchAll(uri)) {
+      const password=match[0].slice(match[1].length,-1).split(':').slice(1).join(':')
+      const host=raw.slice(match.index+match[0].length)
+      if(!/^(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/\s]|$)/i.test(host) ||
+        !(placeholder.test(password) || /^[a-z]+[-_]local[-_][a-z]+$/i.test(password))) {
+        fail('URL contains credentials')
+      }
+    }
     const line=raw.trim().replace(/^#+\s*/,'').replace(/^export\s+/,'')
     if(!line) continue
     const match=/^([\w.-]+)\s*=\s*(.*)$/.exec(line)
-    if(!match && !raw.trimStart().startsWith('#')) fail()
-    if(!match && line.match(assignment)) fail()
-    if(match) {
+    if(!match && !raw.trimStart().startsWith('#')) fail('expected NAME=value or a comment')
+    if(match && credentialName.test(match[1]) && !match[2].startsWith('#')) {
       const value=match[2].replace(/\s+#.*$/,'').trim().replace(/^(['"])(.*)\1$/,'$2')
-      if(field.test(match[1]) && !/_(?:ttl|timeout|interval|length|enabled|expires_in)(?:_\w+)?$/i.test(match[1])) {
-        if(!placeholder.test(value)) fail()
-        continue
-      }
+      if(!placeholder.test(value)) fail('credential field requires an empty value or placeholder')
     }
-    if(opaque.test(match?.[2]??line)) fail()
+    for(const entry of line.matchAll(credential)) {
+      if(!credentialName.test(entry[1]) || entry[2].startsWith('#')) continue
+      const value=entry[2].replace(/^(['"])(.*)\1$/,'$2')
+      if(!placeholder.test(value)) fail('possible embedded credential')
+    }
   }
 }
