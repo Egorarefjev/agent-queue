@@ -318,6 +318,8 @@ export async function develop(ctx, agent = opencode) {
       rejected.set(attemptKey,findings)
     }
     if(stalled) {
+      const denied=task.calls?.findLast(c=>c.role==='fix')?.denied
+      if(denied) throw Error('No progress. '+denied)
       // Retry an unchanged result once, never an A -> B -> A cycle.
       if(stopRetry) throw Error('No progress or repeated changes')
       if((task.fixAttempts??0)>=(verification.maxFixAttempts??3)) throw Error('Fix budget exhausted')

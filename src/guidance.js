@@ -9,7 +9,7 @@ export function guidance(role, task) {
     role==='build' && task.plan?.trim() ? ['planned-implementation','checks'] : ['exploration','solution-research','checks']
   const previous = task.calls?.at(-1)
   const repeats = previous?.role===role && previous.repeats
-  return {ids,text:ids.map(id=>skills[id]).join('\n')+
+  return {ids,text:'Use only empty or demonstration values in .env.example templates. Never access real environment files, credentials, certificates or private keys. Report permission denials without quoting values.\n'+ids.map(id=>skills[id]).join('\n')+
     (repeats?' Repeated lookups detected. Reuse earlier results where still valid.':'')}
 }
 
