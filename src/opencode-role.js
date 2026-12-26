@@ -1,3 +1,4 @@
+import { fileRules } from './sensitive.js'
 import { research } from './research.js'
 
 // OpenCode 2.6.6 removes denied tools and rewrites the system prompt. Keep
@@ -6,9 +7,9 @@ export function roleConfig(work, role, v2, version) {
   const sharedPlan = role==='plan' && v2 && version==='2.6.6'
   const write = role==='build' || role==='fix'
   const permission = {
-    '*':'deny', read:{'*':'allow','*.env':'deny','*.env.*':'deny','*.key':'deny','*.pem':'deny'},
+    '*':'deny', read:fileRules(),
     glob:'allow', grep:'allow', list:'allow', skill:write ? {'*':'allow','code-review-and-quality':'deny'} : 'allow',
-    edit:write ? {'*':'allow','*.env':'deny','*.env.*':'deny','.git':'deny','.git/**':'deny'} : sharedPlan ? 'ask' : 'deny',
+    edit:write ? {...fileRules(),'.git':'deny','.git/**':'deny'} : sharedPlan ? 'ask' : 'deny',
     external_directory:'deny', bash:'deny',
   }
   const mcp=research(work,permission)

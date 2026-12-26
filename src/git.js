@@ -1,3 +1,4 @@
+import { protectedPath, isTemplate, validateTemplate } from './sensitive.js'
 import { commitSubject } from './git-names.js'
 import { constants } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
@@ -75,9 +76,18 @@ export function snapshot(work, base, {checkWhitespace=true} = {}) {
     git(work,'add','-u')
     git(work,'add','-A','--','.',':(exclude).serena')
   } else git(work, 'add', '-A')
-  const files = git(work, 'diff', '--cached', '--name-only', '-z', base).split('\0')
-  if (files.some(file => /(^|\/)(\.env($|\.)|id_rsa$|id_ed25519$|[^/]+\.(pem|key)$)/i.test(file))) {
-    throw Error('Sensitive filename in changes')
+  const changes=git(work,'diff','--cached','--raw','--no-abbrev','--no-renames','-z',base).split('\0')
+  for(let i=0;i<changes.length-1;i+=2) {
+    const file=changes[i+1]
+    if(protectedPath(file)) throw Error('Sensitive filename in changes: '+file)
+    if(!isTemplate(file)) continue
+    // Both sides can reach review and correction prompts, including deleted lines.
+    const [oldMode,newMode,oldId,newId]=changes[i].slice(1).split(' ')
+    for(const [mode,id] of [[oldMode,oldId],[newMode,newId]]) {
+      if(mode==='000000') continue
+      if(!/^100(644|755)$/.test(mode)) throw Error('Blocked non-regular template: '+file)
+      validateTemplate(file,git(work,'cat-file','blob',id))
+    }
   }
   if(checkWhitespace) git(work, 'diff', '--cached', '--check', base)
   return git(work, 'write-tree')
