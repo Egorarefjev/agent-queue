@@ -83,10 +83,10 @@ export function snapshot(work, base, {checkWhitespace=true} = {}) {
     if(!isTemplate(file)) continue
     // Both sides can reach review and correction prompts, including deleted lines.
     const [oldMode,newMode,oldId,newId]=changes[i].slice(1).split(' ')
-    for(const [mode,id] of [[oldMode,oldId],[newMode,newId]]) {
+    for(const [mode,id,source] of [[oldMode,oldId,'base'],[newMode,newId,'index']]) {
       if(mode==='000000') continue
       if(!/^100(644|755)$/.test(mode)) throw Error('Blocked non-regular template: '+file)
-      validateTemplate(file,git(work,'cat-file','blob',id))
+      validateTemplate(file,git(work,'cat-file','blob',id),source)
     }
   }
   if(checkWhitespace) git(work, 'diff', '--cached', '--check', base)
