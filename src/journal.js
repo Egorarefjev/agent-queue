@@ -1,15 +1,10 @@
+import { protectedPath, redact } from './sensitive.js'
 import path from 'node:path'
 
 // Keep short diagnostics local. Never store raw reasoning, tool output or input.
 export function diagnostic(text,limit=2000) {
-  return String(text??'')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')
-    .replace(/(authorization|password|token|secret|api[_-]?key|credential)\s*["']?\s*[:=]\s*[^\r\n]+/gi,'$1=[redacted]')
-    .replace(/-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?-----END [^-\r\n]*PRIVATE KEY-----/g,'[redacted private key]')
-    .replace(/\bBearer\s+\S+/gi,'Bearer [redacted]')
-    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi,'$1[redacted]@')
-    .replace(/\b(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_-]+/g,'[redacted]')
-    .slice(-limit)
+  return redact(String(text??'')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'')).slice(-limit)
 }
 
 // Successful test listings can be thousands of lines. Preserve error excerpts
@@ -66,7 +61,7 @@ function projectPath(work,value,entry) {
     entry.scope='external'
     return
   }
-  if(rel.split(path.sep).some(p=>/^\.env(?:\.|$)|^\.git$|\.(?:pem|key)$/i.test(p))) return
+  if(protectedPath(rel) || rel.split(path.sep).some(p=>/^\.git$/i.test(p))) return
   return rel.slice(0,240)
 }
 
@@ -105,6 +100,9 @@ export function toolJournal(call,part,work,at=Date.now()) {
     if(/permission denied:\s*external_directory/i.test(state.error)) {
       entry.scope='external'
       entry.error='Permission denied: external_directory'
+    } else if(/permission|denied|forbidden|not allowed|rejected/i.test(state.error)) {
+      entry.error='OpenCode denied '+entry.name+' for '+(file??'protected path')+'. Check role and project permissions.'
+      call.denied=entry.error
     } else entry.error=diagnostic(state.error)
   }
   recordJournal(call,entry)

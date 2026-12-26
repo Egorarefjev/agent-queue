@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto'
 import { roleConfig } from './opencode-role.js'
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
+import { redact, validateTemplate, protectedPath } from './sensitive.js'
+import { globSync, lstatSync, readFileSync } from 'node:fs'
+import { join as resolveFile } from 'node:path'
 import { checkDiagnostics, diagnostic, recordJournal, toolJournal } from './journal.js'
 import { recordStep, recordEditProgress } from './telemetry.js'
 
@@ -53,6 +56,12 @@ function providerError(message) {
 }
 
 export async function opencode({run, task, role, prompt, fork, signal, save, sessionDecision, reviewer, reviewMode, skills, instructions, background}, command) {
+  // Check working bytes before granting a CLI session access, including on resume.
+  for(const file of globSync('**/.env.example',{cwd:task.work,exclude:['.git/**','node_modules/**','**/node_modules/**']})) {
+    const path=resolveFile(task.work,file)
+    if(protectedPath(file) || !lstatSync(path).isFile()) throw Error('Blocked template path: '+file)
+    validateTemplate(file,readFileSync(path,'utf8'))
+  }
   const cli=command ? {command} : await detectCli(
     [run.opencodeExecutable || process.env.AGENT_QUEUE_OPENCODE || 'opencode'],task.work,signal)
   command=cli.command
@@ -98,7 +107,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
   try {
     const invocation = opencodeInvocation(args)
     const {code} = await execute(task.work, invocation.args, {
-      signal, idle:run.idleTimeout, timeout:run.agentTimeout, input:instructions ? instructions+"\n"+prompt : prompt, env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
+      signal, idle:run.idleTimeout, timeout:run.agentTimeout, input:redact(instructions ? instructions+"\n"+prompt : prompt), env, windowsVerbatimArguments:invocation.windowsVerbatimArguments,
       stderrLine:line=>stderr.add(line),
       activity() {
         const now = Date.now()
@@ -183,6 +192,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
           recordStep(call,part,at)
           call.lastEvent = {kind:'step_finish',at}
           persist()
+          if(stalled && call.denied) throw Error(call.denied)
           if(stalled) throw Object.assign(Error('Repeated steps without new tool activity'),{code:'TOOL_LOOP'})
         } else if (['step_start','text','reasoning'].includes(event.type)) {
           call.lastEvent = {kind:event.type,at}
@@ -196,7 +206,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
       throw providerError(stderr.full() || 'Incomplete OpenCode response')
     }
     call.success = true
-    return [...continued,answer.trim()].join('\n')
+    return redact([...continued,answer.trim()].join('\n'))
   } catch(error) {
     if(!signal?.aborted) {
       const output=stderr.full()
