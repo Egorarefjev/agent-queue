@@ -1,3 +1,4 @@
+import { validateTemplate } from '../src/sensitive.js'
 import { develop } from '../src/workflow.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,7 +44,7 @@ test('protected names, private material and credential values fail closed',t=>{
     assert.throws(()=>snapshot(work,base),/Sensitive filename/)
     rmSync(join(work,name))
   }
-  for(const value of ['TOKEN=actualValue','DB_PASSWORD="actualValue"','URL=postgres://a:actualValue@db/app','# -----BEGIN PRIVATE KEY-----','# ghp_actualValue','OTHER=actualValue123456789012345678901234']) {
+  for(const value of ['TOKEN=actualValue','DB_PASSWORD="actualValue"','URL=postgres://a:actualValue@db/app','# -----BEGIN PRIVATE KEY-----','# ghp_actualValue','OTHER=ghp_actualValue123456789012345678901234']) {
     write(value)
     assert.throws(()=>snapshot(work,base,{checkWhitespace:false}),e=>/Blocked/.test(e.message)&&!e.message.includes('actualValue'))
   }
@@ -87,4 +88,34 @@ test('unchanged fix explains permission denial before another retry',async t=>{
     return 'Done'
   }),/No progress.*OpenCode denied edit.*\.env.example/)
   assert.deepEqual(roles,['build','fix'])
+})
+
+test('template accepts long identifiers in comments and JSON before review and in Git',async t=>{
+  const task=repo(t)
+  const uuid='123e4567-e89b-12d3-a456-426614174000'
+  const example=demo+'# Example '+uuid+'\nPROFILES='+JSON.stringify([{id:uuid,shared:false}])+
+    '\nCHECKSUM='+'a3'.repeat(32)+'\nTOKEN_TTL=3600\nDB_PASSWORD=${PASSWORD}\n'
+  task.write(example)
+  const tree=snapshot(task.work,task.base)
+  assert.equal(git(task.work,'show',tree+':'+file),example.trimEnd())
+  task.calls=[]
+  const script="console.log(JSON.stringify({type:'text',sessionID:'review',part:{text:'APPROVE'}}))"
+  const reply=await opencode({task,run:{model:'mock',queues:[{tasks:[task]}]},role:'review',prompt:'Review',save(){}},[process.execPath,'-e',script,'--'])
+  assert.equal(reply,'APPROVE')
+})
+
+test('diagnostic identifies line, source and reason without echoing any credential',t=>{
+  for(const [line,reason] of [
+    ['KEYS=[{"api_key":"actualValue"}]','embedded credential'],
+    ['# Example DB_PASSWORD=actualValue','credential'],
+    ['URL=https://user:actualValue@db','URL'],
+    ['# ghp_actualValue','token marker'],
+    ['actualValue','NAME=value'],
+  ]) {
+    assert.throws(()=>validateTemplate(file,'# heading\r\n'+line),e=>
+      e.message.includes(file+':2 (worktree)') && e.message.includes(reason) && !e.message.includes('actualValue'))
+  }
+  const {work,write,base}=repo(t)
+  write(demo+'SECRET=actualValue')
+  assert.throws(()=>snapshot(work,base),/\.env\.example:3 \(index\): credential/)
 })
