@@ -7,6 +7,7 @@ import { diagnostic } from './journal.js'
 export const reviewInstructions = 'Review correctness, tests, edge cases, reuse and architecture. ' +
   'Critical and major defects both block approval. Report each on a separate line starting CRITICAL: or MAJOR: with the location, concrete impact and required correction. ' +
   'Block demonstrated requirement, correctness, contract, regression or failure-handling defects. Skip cosmetic and speculative issues. ' +
+  'Require outcomes, never specific tools. Developers can edit and create text and delete or move regular files. Shell and Git are unavailable. The runner executes checks. Do not block on unused assets alone without demonstrated impact or an explicit requirement. ' +
   'No fixed runner diff cap. Apply explicit task limits using measured lengths. Account for automatic formatting. ' +
   'Formatting including missing final newline only blocks if required or proven to fail checks. Never infer lint failure from a diff marker alone. ' +
   'Give only necessary evidence and required fixes. End with exactly one standalone verdict line: APPROVE if clear, otherwise CHANGES_REQUIRED.'

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { fileRules } from './sensitive.js'
 import { research } from './research.js'
 
@@ -6,13 +7,18 @@ import { research } from './research.js'
 export function roleConfig(work, role, v2, version) {
   const sharedPlan = role==='plan' && v2 && version==='2.6.6'
   const write = role==='build' || role==='fix'
+  const files={...fileRules(),'.git':'deny','.git/**':'deny','*/.git':'deny','*/.git/**':'deny'}
   const permission = {
-    '*':'deny', read:fileRules(),
+    '*':'deny', read:files,
     glob:'allow', grep:'allow', list:'allow', skill:write ? {'*':'allow','code-review-and-quality':'deny'} : 'allow',
-    edit:write ? {...fileRules(),'.git':'deny','.git/**':'deny'} : sharedPlan ? 'ask' : 'deny',
+    edit:write ? files : sharedPlan ? 'ask' : 'deny',
     external_directory:'deny', bash:'deny',
   }
   const mcp=research(work,permission)
+  if(write) {
+    mcp.qfiles={type:'local',command:['node',fileURLToPath(new URL('./files-server.js',import.meta.url)),work]}
+    permission.qfiles_delete=permission.qfiles_move='allow'
+  }
   // V2 worktree removal shares the edit permission, but checks an absolute
   // directory instead of the project-relative resource used by file edits.
   const blocked = ['edit:/*','edit:?:*','edit:\\*','edit:.']
