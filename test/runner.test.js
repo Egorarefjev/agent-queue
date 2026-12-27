@@ -640,3 +640,55 @@ test('unchanged review correction gets one fresh attempt within the profile budg
     assert.equal(!!task.commit,budget===2)
   }
 })
+
+for(const outcome of ['withdraw','correct','unchanged','ambiguous','cycle','failed check']) {
+  test('unchanged review clarification: '+outcome,async t=>{
+    const {start,file}=fixture(t)
+    const data=read(file)
+    data.queues[0].tasks.length=1
+    data.maxFixAttempts=5
+    if(outcome==='failed check') data.checks=[[process.execPath,'-e',
+      'if(require("node:fs").existsSync('+JSON.stringify(file+'.fail')+'))process.exit(1)']]
+    save(file,data)
+    let fixes=0,clarifications=0
+    const prompts=[]
+    await start({agent:async ({task,role,prompt,reviewMode,reviewer})=>{
+      const path=join(task.work,'value.txt')
+      if(role==='build') {
+        fs.writeFileSync(path,'A')
+        return 'initial implementation'
+      }
+      if(role==='review') {
+        if(prompt.includes('Unchanged correction.')) {
+          clarifications++
+          assert.equal(reviewer,undefined)
+          assert.equal(reviewMode.focused,true)
+          assert.match(prompt,/original blocker/)
+          assert.match(prompt,/I misunderstood the requirement/)
+          if(outcome==='withdraw') return 'Current value meets the requirement.\nAPPROVE'
+          if(outcome==='ambiguous') return 'unsure'
+          return 'MAJOR: value.txt must contain B instead of A\nCHANGES_REQUIRED'
+        }
+        if(fixes===2 && outcome==='correct') return 'APPROVE'
+        return 'MAJOR: original blocker in value.txt\nCHANGES_REQUIRED'
+      }
+      prompts.push(prompt)
+      task.session='old'
+      fixes++
+      if(outcome==='failed check') fs.writeFileSync(file+'.fail','')
+      if(outcome==='cycle') fs.writeFileSync(path,fixes===1?'B':'A')
+      if(fixes===2 && outcome==='correct') fs.writeFileSync(path,'B')
+      return 'I misunderstood the requirement'
+    }})
+    const task=read(file).queues[0].tasks[0]
+    assert.equal(clarifications,['cycle','failed check'].includes(outcome)?0:1)
+    assert.equal(task.state,['withdraw','correct'].includes(outcome)?'completed':'needs_attention')
+    if(['correct','unchanged'].includes(outcome)) {
+      assert.equal(fixes,2)
+      assert.match(prompts[1],/must contain B instead of A/)
+      assert.doesNotMatch(prompts[1],/original blocker/)
+    }
+    if(outcome==='ambiguous') assert.equal(task.error,'Ambiguous review verdict')
+    if(['cycle','unchanged'].includes(outcome)) assert.equal(task.error,'No progress or repeated changes')
+  })
+}

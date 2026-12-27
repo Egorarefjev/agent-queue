@@ -53,13 +53,18 @@ test('blocked dependency edits never reach requested checks or review',async t=>
   assert.equal(task.results.length,0)
 })
 
-test('incremental review retains independent reviewer, unchanged rejection stops before another check',async t=>{
+test('incremental review resumes its reviewer, then clarifies one unchanged correction independently',async t=>{
   const {ctx,task,write,run}=fixture(t)
   run.checks=[[process.execPath,'--version']]
   let reviews=0
   await assert.rejects(develop(ctx,async ({role,reviewer,prompt})=>{
     if(role==='review') {
-      if(reviews++) {
+      reviews++
+      if(reviews===3) {
+        assert.equal(reviewer,undefined)
+        assert.match(prompt,/Previous blockers:\s+Missing case/)
+        assert.match(prompt,/Last correction report:\s+done/)
+      } else if(reviews===2) {
         assert.equal(reviewer,'reviewer')
         assert.match(prompt,/Correction diff/)
         assert.match(prompt,/\+second/)
@@ -70,8 +75,8 @@ test('incremental review retains independent reviewer, unchanged rejection stops
     write('file.js','// other implementation details\n'.repeat(160)+(role==='build'?'first':'second'))
     return 'done'
   }),/No progress/)
-  assert.equal(reviews,2)
-  assert.equal(task.results.length,2)
+  assert.equal(reviews,3)
+  assert.equal(task.results.length,3)
 })
 
 test('only intermediate syntax results reused, final verification still runs',async t=>{
