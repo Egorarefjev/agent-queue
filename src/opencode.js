@@ -145,8 +145,8 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
           const state=part.state??{}
           // Varying a failed request or a search returning the same result
           // is not progress. Keep only digests, never the returned source.
+          const edit=['edit','write','patch','apply_patch','multiedit','qfiles_delete','qfiles_move'].includes(tool)
           if(state.status!=='error' && !state.error) {
-            const edit=['edit','write','apply_patch','multiedit'].includes(tool)
             const evidence=edit ? state.input : state.output??state.input
             const fingerprint=createHash('sha256').update(JSON.stringify([tool,evidence])).digest('hex')
             if(!toolsSeen.has(fingerprint)) {
@@ -157,7 +157,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
           const key = 'tool:' + tool
           call.tools[key] = (call.tools[key] || 0) + 1
           call.lastTool = {name:tool,at}
-          if (tool==='edit'||tool==='write'||tool==='apply_patch') lookups.clear()
+          if (edit) lookups.clear()
           if (['read','grep','glob','list','qdocs_lookup','serena_find_symbol','serena_find_referencing_symbols','serena_get_symbols_overview'].includes(tool) && part.state?.input) {
             const fingerprint=JSON.stringify([tool,part.state.input])
             if (lookups.has(fingerprint)) call.repeats=(call.repeats??0)+1

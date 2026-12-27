@@ -283,6 +283,14 @@ high measured context usage and incompatible settings get a fresh full review.
 Repeated reads are estimates based on matching arguments between edits.
 Repeated lookups alone do not stop a task. An unchanged rejected tree skips redundant review and allows one fresh correction within the remaining budget.
 
+OpenCode can hide patch for local models, leaving only edit and write.
+Build and fix additionally receive local MCP tools qfiles_delete (path) and
+qfiles_move (path, destination) for regular text and binary files. Use relative
+paths inside the task worktree. Moves create missing parents and refuse existing
+destinations. No recursive removal, symlinks, Git metadata or protected files.
+Shell stays disabled. The runner stages deletions and rechecks structural changes
+with a full review.
+
 The local qdocs MCP tool accepts only named topics in src/docs-server.js.
 Requests go to fixed public documentation URLs (including upstream GitHub
 sources) or fixed GitHub and npm searches for public candidates. If CONTEXT7_API_KEY is set when starting the runner, the tool first
