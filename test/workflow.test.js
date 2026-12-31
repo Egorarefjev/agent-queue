@@ -320,7 +320,7 @@ test('only the first build inherits planning and a failed fork retries with the 
   const roles=[]
   await develop({run,task,queue:{tasks:[task]},signal:new AbortController().signal,save(){}},async ({role,prompt,fork,instructions})=>{
     roles.push(role)
-    if(role==='build') assert.match(instructions,/Do not load that skill or start a review pass/)
+    if(role==='build') assert.match(instructions,/Leave full diff review to the independent reviewer/)
     if(role==='plan'){
       task.calls.push({role,model:run.model,session:'ses_plan',success:true})
       return 'SAVED_PLAN'

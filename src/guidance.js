@@ -18,7 +18,7 @@ export function handoff(task) {
   const files = new Set(), locations=new Set()
   const plan=task.plan?.replaceAll('\\','/')??''
   for (const e of call?.journal??[]) {
-    if(!['read','serena_find_symbol'].includes(e.name)||e.failed||!e.file||/(^|[\\/])(node_modules|\.agents|\.serena)([\\/]|$)/.test(e.file)) continue
+    if(!['read','serena_find_symbol','qserena_find_symbol'].includes(e.name)||e.failed||!e.file||/(^|[\\/])(node_modules|\.agents|\.serena)([\\/]|$)/.test(e.file)) continue
     const path=e.file.replaceAll('\\','/')
     if(e.symbol) locations.add(path+' :: '+e.symbol)
     else if(Number.isSafeInteger(e.offset)&&e.offset>0) {

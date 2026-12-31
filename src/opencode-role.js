@@ -2,6 +2,32 @@ import { fileURLToPath } from 'node:url'
 import { fileRules } from './sensitive.js'
 import { research } from './research.js'
 
+// OpenCode still loads the profile and project files itself. Only compose
+// the inline source that would otherwise be replaced by the runner.
+export function inlineConfig({permission,mcp,policies}, content) {
+  let base={}
+  if(content) {
+    try { base=JSON.parse(content) }
+    catch { throw Error('Invalid JSON in OPENCODE_CONFIG_CONTENT') }
+    if(!base || typeof base!=='object' || Array.isArray(base)) throw Error('Expected an OpenCode config object')
+  }
+  const rules={...permission}
+  for(const [name,rule] of Object.entries(base.permission??{})) {
+    if(rule==='deny' || (rule==='ask' && rules[name]==='allow')) rules[name]=rule
+    else if(rule && typeof rule==='object' && ['skill','read','edit'].includes(name) && !['deny','ask'].includes(rules[name])) {
+      const paths=rules[name]==='allow'?{'*':'allow'}:{...rules[name]}
+      for(const [pattern,value] of Object.entries(rule)) {
+        if(value==='deny' || (value==='ask' && paths[pattern]!=='deny')) paths[pattern]=value
+      }
+      rules[name]=paths
+    }
+  }
+  const overlay={...base,permission:rules,mcp:{...base.mcp,...mcp}}
+  if(base.mcp?.serena!==undefined && mcp.qserena) delete overlay.mcp.qserena
+  if(policies) overlay.policies=[...(base.policies??[]),...policies]
+  return JSON.stringify(overlay)
+}
+
 // OpenCode 2.6.6 removes denied tools and rewrites the system prompt. Keep
 // their schemas visible with ask, but deny execution by policy for every path.
 export function roleConfig(work, role, v2, version) {
@@ -10,7 +36,7 @@ export function roleConfig(work, role, v2, version) {
   const files={...fileRules(),'.git':'deny','.git/**':'deny','*/.git':'deny','*/.git/**':'deny'}
   const permission = {
     '*':'deny', read:files,
-    glob:'allow', grep:'allow', list:'allow', skill:write ? {'*':'allow','code-review-and-quality':'deny'} : 'allow',
+    glob:'allow', grep:'allow', list:'allow', skill:'allow', todowrite:'allow', websearch:'allow',
     edit:write ? files : sharedPlan ? 'ask' : 'deny',
     external_directory:'deny', bash:'deny',
   }

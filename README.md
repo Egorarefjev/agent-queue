@@ -61,7 +61,7 @@ The queue number starts at 1. Run `npm test` to exercise the scheduler, mock age
 
 ## What happens during a run
 
-Build and fix sessions verify affected behavior and leave full review to the independent reviewer. Build and fix sessions cannot request the project skill `code-review-and-quality` via the skill tool. This does not prevent ordinary file reads. The local report lists each OpenCode call, token usage, longest timed step and activity since its last successful edit. Step times include tool activity. Compaction counts are session snapshots and may overlap across calls. No timer stops a developer for investigating a risk.
+Build and fix sessions verify affected behavior and leave full review to the independent reviewer. All roles can use native project skills. An OpenCode text response containing `<atem:function_calls>` in a review stops that review with TEXT_TOOL_CALL, even when followed by APPROVE. Check the provider response and chat template before retrying. The local report lists each OpenCode call, token usage, longest timed step and activity since its last successful edit. Step times include tool activity. Compaction counts are session snapshots and may overlap across calls. No timer stops a developer for investigating a risk.
 
 One task runs at a time. Each task starts its own developer session. The agent can request a configured check by index. The runner verifies changes and asks a separate reviewer to approve the diff. The reviewer receives the whole diff when the estimated prompt fits. Multipart reviews require approval of every part and a final cross-component review. Check failures can reuse the developer session. Review corrections start in a dedicated session. A review may include notes, but its final line must be APPROVE or CHANGES_REQUIRED. An invalid verdict gets one clarification; a second invalid response stops the task. Retries reuse saved work and validate the Git tree before reusing completed checks or reviews. Push failures leave local commits intact. Inspect the results before merging. The runner uses Git plumbing to commit the reviewed tree, so normal commit hooks do not run. Include required checks explicitly.
 
@@ -299,7 +299,21 @@ by OpenCode and its child tools. Use only trusted installations. No free-text
 search, arbitrary URLs or registry installation. Check versions against the
 project because upstream docs can describe newer releases.
 
-An installed serena executable on PATH enables three symbol lookup tools.
+OpenCode loads project and profile config. The runner forwards OPENCODE_CONFIG_DIR
+and accepts strict JSON in OPENCODE_CONFIG_CONTENT. It overlays role permissions,
+reserving qfiles, qdocs and qserena. Inline permission grants do not expand
+the role. Use trusted configuration only, including agent overrides and plugins.
+The role allows native skills, websearch where available, Context7 library
+resolution and documentation lookup, and Playwright navigate, snapshot, resize,
+wait and close. Use server names context7, playwright and serena. Use a disposable
+browser profile and restrict origins at the server. These grants do not restrict
+URLs or validate MCP parameters. Use only trusted MCP servers and test pages.
+Browser code execution, uploads, shell and delegation are outside these grants.
+For local tests request CHECK by index. The runner also runs final checks.
+
+An installed serena executable on PATH enables three symbol lookup tools under
+qserena, leaving the user server named serena intact. Inline mcp.serena suppresses
+this fallback. If configured only in a file, both servers can start.
 Otherwise the normal file tools remain available. No automatic downloads.
 Serena may start language servers and create .serena metadata in a worktree.
 Untracked root .serena files are excluded from task snapshots. Tool
