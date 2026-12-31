@@ -87,7 +87,7 @@ export function toolJournal(call,part,work,at=Date.now()) {
     if(typeof id==='string'&&/^[a-zA-Z0-9._-]{1,100}$/.test(id)) entry.skill=diagnostic(id)
     if(state.status==='completed') entry.loaded=true
   } else if(file) entry.file=file
-  if(part.tool==='serena_find_symbol' && file) {
+  if(['serena_find_symbol','qserena_find_symbol'].includes(part.tool) && file) {
     const symbol=input.name_path_pattern??input.name_path
     if(typeof symbol==='string' && /^[a-zA-Z_$][\w$./]{0,119}$/.test(symbol)) entry.symbol=symbol
   }

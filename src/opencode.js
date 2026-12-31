@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { roleConfig } from './opencode-role.js'
+import { inlineConfig, roleConfig } from './opencode-role.js'
 import { execute } from './process.js'
 import { inspectCompactions } from './compactions.js'
 import { redact, validateTemplate, protectedPath } from './sensitive.js'
@@ -82,13 +82,14 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
     prompt=fork.prompt
   }
   if(sharedPlan) prompt='Planning only. File changes are disabled for this turn. Do not call edit, write or worktree tools.\n'+prompt
-  const env = {OPENCODE_CONFIG_CONTENT:JSON.stringify({permission,mcp,policies})}
+  const env = {OPENCODE_CONFIG_CONTENT:inlineConfig({permission,mcp,policies},process.env.OPENCODE_CONFIG_CONTENT)}
+  if(process.env.OPENCODE_CONFIG_DIR) env.OPENCODE_CONFIG_DIR=process.env.OPENCODE_CONFIG_DIR
   if(process.env.CONTEXT7_API_KEY) env.CONTEXT7_API_KEY=process.env.CONTEXT7_API_KEY
   const lookups=new Set()
   const config = run.opencodeConfig || process.env.OPENCODE_CONFIG
   if (config) env.OPENCODE_CONFIG = config
   if (run.opencodeData) env.XDG_DATA_HOME = run.opencodeData
-  const call = {role, skills, incremental:reviewMode?.focused??!!reviewer, serena:!!mcp.serena, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
+  const call = {role, skills, incremental:reviewMode?.focused??!!reviewer, serena:false, model:run.model, contextLimit:run.contextLimit??null, started:Date.now(), tools:{}, tokens:{}, steps:0, samples:[]}
   if (sessionDecision) call.sessionDecision = sessionDecision
   if(reviewMode) recordJournal(call,{kind:'review_mode',at:call.started,name:reviewMode.name})
   if(inherit) {
@@ -141,6 +142,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
         call.lastOutputAt = at
         if (event.type === 'tool_use') {
           const tool = typeof part.tool === 'string' ? part.tool.slice(0,80) : 'unknown'
+          if(/^q?serena_/.test(tool) && part.state?.status==='completed') call.serena=true
           usedTool=true
           const state=part.state??{}
           // Varying a failed request or a search returning the same result
@@ -158,7 +160,7 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
           call.tools[key] = (call.tools[key] || 0) + 1
           call.lastTool = {name:tool,at}
           if (edit) lookups.clear()
-          if (['read','grep','glob','list','qdocs_lookup','serena_find_symbol','serena_find_referencing_symbols','serena_get_symbols_overview'].includes(tool) && part.state?.input) {
+          if (['read','grep','glob','list','qdocs_lookup','serena_find_symbol','serena_find_referencing_symbols','serena_get_symbols_overview'].includes(tool.replace(/^qserena_/,'serena_')) && part.state?.input) {
             const fingerprint=JSON.stringify([tool,part.state.input])
             if (lookups.has(fingerprint)) call.repeats=(call.repeats??0)+1
             if (lookups.size<500 && fingerprint.length<4096) lookups.add(fingerprint)
@@ -205,8 +207,12 @@ export async function opencode({run, task, role, prompt, fork, signal, save, ses
     if (code !== 0 || !call.session || call.stepOpen || !answer.trim()) {
       throw providerError(stderr.full() || 'Incomplete OpenCode response')
     }
+    const response=[...continued,answer.trim()].join('\n')
+    if(role==='review' && /<atem:function_calls\b/i.test(response)) {
+      throw Object.assign(Error('OpenCode returned textual <atem:function_calls> during review. No verdict accepted. Check provider tool-call parsing and chat template.'),{code:'TEXT_TOOL_CALL'})
+    }
     call.success = true
-    return redact([...continued,answer.trim()].join('\n'))
+    return redact(response)
   } catch(error) {
     if(!signal?.aborted) {
       const output=stderr.full()

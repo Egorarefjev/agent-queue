@@ -54,7 +54,7 @@ export function recordEditProgress(call, part, at) {
     call.lastEditMs=Math.max(0,at-call.started)
     call.firstEditMs??=call.lastEditMs
     call.lookupsAfterEdit=0
-  } else if (['read','grep','glob','list','qdocs_lookup'].includes(tool) || tool?.startsWith?.('serena_')) {
+  } else if (['read','grep','glob','list','qdocs_lookup'].includes(tool) || /^q?serena_/.test(tool)) {
     const key=call.firstEditMs===undefined?'lookupsBeforeEdit':'lookupsAfterEdit'
     call[key]=(call[key]??0)+1
   }
